@@ -1,0 +1,124 @@
+{
+ "version": 2,
+ "title": "Portfolio site",
+ "config": {
+  "pace": "solo",
+  "max_workers": 1,
+  "usage_stop": 80,
+  "context_continue": 150000,
+  "check": "sh scripts/check.sh"
+ },
+ "head": "a3f9c21",
+ "queue": [
+  {
+   "id": "S1",
+   "title": "Page skeleton and project grid",
+   "kind": "feature",
+   "status": "done",
+   "model": "sonnet",
+   "writes": [
+    "index.html",
+    "css/"
+   ],
+   "brief": null,
+   "done_when": "grid renders 6 placeholder cards at 3 widths",
+   "needs": [],
+   "attempts": 1,
+   "questions": [],
+   "started": "2026-11-23T17:58:00+02:00",
+   "evidence": "grid seen at 375, 768 and 1280 px",
+   "minutes": 44
+  },
+  {
+   "id": "S2",
+   "title": "Category filter",
+   "kind": "feature",
+   "status": "doing",
+   "model": "sonnet",
+   "writes": [
+    "js/filter.js"
+   ],
+   "brief": null,
+   "done_when": "clicking a category shows only its cards",
+   "needs": [
+    "S1"
+   ],
+   "attempts": 1,
+   "questions": [
+    "Should the filter remember the last category? Chose: no."
+   ],
+   "started": "2026-11-23T18:51:00+02:00"
+  },
+  {
+   "id": "S3",
+   "title": "Full-screen gallery",
+   "kind": "feature",
+   "status": "todo",
+   "model": "opus",
+   "writes": [
+    "js/gallery.js"
+   ],
+   "brief": null,
+   "done_when": "arrow keys and Esc work, no scroll jump on close",
+   "needs": [
+    "S1"
+   ],
+   "attempts": 0,
+   "questions": []
+  },
+  {
+   "id": "S4",
+   "title": "Real content and optimized images",
+   "kind": "feature",
+   "status": "todo",
+   "model": "sonnet",
+   "writes": [
+    "content/",
+    "img/"
+   ],
+   "brief": null,
+   "done_when": "all texts in, images under 200 KB",
+   "needs": [
+    "S2",
+    "S3"
+   ],
+   "attempts": 0,
+   "questions": []
+  },
+  {
+   "id": "S5",
+   "title": "Deploy",
+   "kind": "feature",
+   "status": "todo",
+   "model": "sonnet",
+   "writes": [],
+   "brief": null,
+   "done_when": "live URL loads, checked on a phone",
+   "needs": [
+    "S4"
+   ],
+   "attempts": 0,
+   "questions": []
+  }
+ ],
+ "durations": [
+  {
+   "id": "S1",
+   "model": "sonnet",
+   "minutes": 44
+  }
+ ],
+ "decisions": [],
+ "questions": [],
+ "notes": [],
+ "parking": [
+  "animate the card hover (after S4)"
+ ],
+ "resume": {
+  "mode": "continue_here",
+  "session": "relay 11/23 18:51 S2",
+  "at": "2026-11-23T18:52:00+02:00",
+  "context_tokens": 90000,
+  "next_step": "wire data-category on cards to js/filter.js, then check at 375 px"
+ }
+}

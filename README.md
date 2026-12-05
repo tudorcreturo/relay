@@ -73,10 +73,10 @@ Questions and reports live in their own chats so the build chat stays small.
 3. **Startup check:** your check command, to catch anything left broken.
 4. **First answer:** what comes next and a realistic finish time, so you can walk away.
 5. **Slices:** one visible result each, a checkable "done when", known files, the right model, 40-50 minutes.
-6. **Verify**, commit locally (if you agreed), record the evidence, queue what was left behind, archive, refresh the board.
+6. **Verify**, record the evidence, queue what was left behind, archive, refresh the board, then commit locally (if you agreed): the code and the plan together.
 7. **Close:** log estimated against real minutes. The choice of how to continue is made for you.
 
-Every message from the build chat starts with the time and how long the work in progress still takes, for example `15:02 - ~45 min left: F3 (helper), B2 (check)`.
+Every message from the build chat starts with the time and how long the work in progress still takes, for example `15:02 - ~45 min left: F3 (helper), B2 (check)`. The scripts print that line, so the time is never typed from memory.
 
 ## The queue sorts itself
 
@@ -116,7 +116,7 @@ Inside your project, in `plan/<project>/`:
 | `archive.json` | finished work, not read at startup |
 | `.active` | session lock, so two build chats never work on the same plan (ignored by git) |
 
-Keep `plan/` in git. Then the queue and the handoffs have a history, like the code. See [`examples/portfolio/`](examples/portfolio/) for a filled-in plan.
+Keep `plan/` in git. Once you agree to local commits, relay commits it together with each slice, so the queue and the handoffs have the same history as the code. See [`examples/portfolio/`](examples/portfolio/) for a filled-in plan.
 
 ## The scripts
 
@@ -124,7 +124,7 @@ They do the bookkeeping that would otherwise cost tokens on every session, and t
 
 | Script | What it does | What it protects you from |
 |---|---|---|
-| `state.py` | creates a plan, prints a compact status, locks the session, writes the resume note and picks "same chat" or "new chat"; records that you accepted a milestone, with the exact commit | reading whole files at startup; two chats on one plan; working on a stale state; "it worked last week, but on which version?" |
+| `state.py` | creates a plan, prints a compact status, locks the session, writes the log entry and the resume note, picks "same chat" or "new chat"; records that you accepted a milestone, with the exact commit | reading whole files at startup; two chats on one plan; working on a stale state; "it worked last week, but on which version?" |
 | `slices.py` | the queue: add, pick what can start now, start, deliver, finish, estimate from past durations | two workers on the same files; "done" with nothing checked; optimistic estimates |
 | `triage.py` | places every new slice in its band and explains each position | a queue that only grows; hours of sorting by hand |
 | `questions.py` | collects questions and provisional decisions from handoffs, records your answers in `PLAN.md` | questions buried in reports; product talk inflating the build chat |
@@ -225,7 +225,9 @@ What has been used, and for how long:
 - Flow metrics and the backup have been in use there since 5 December 2026.
 - Tags at acceptance and "keep the previous build" are decided there and not yet proven in use.
 
-The scripts in this repository are a generalized rewrite of the ones used on that project. They are covered by 53 tests, run on Python 3.9 and 3.14. The tests were checked with `mutate.py`: the code was broken on purpose in 61 places, and every break was caught. `usage.py` was compared with the original on 46 real helpers and gave the same numbers. The other scripts have had less real-world use than the originals. Issues are welcome.
+The scripts in this repository are a generalized rewrite of the ones used on that project. They are covered by 66 tests, run on Python 3.9 and 3.14. The tests were checked with `mutate.py`: the code was broken on purpose in 89 places, and every break was caught. `usage.py` was compared with the original on 46 real helpers and gave the same numbers.
+
+The skill was then run end to end by fresh Claude agents (Sonnet) that knew nothing about it, on a small test project: a new idea, a plan, slices built across several chats, a report round and a question round. That trial found a session lock that was never released, two false alarms and a number of unclear sentences. They are fixed in relay 3.1 (see the [changelog](CHANGELOG.md)). The skill has not yet been used on a real project by someone other than its author. Issues are welcome.
 
 ```bash
 python3 -m unittest discover -s tests
@@ -237,7 +239,7 @@ Left out on purpose, because it depends too much on one setup: a web page for re
 
 ## Upgrading
 
-- **From relay 2:** update the skill, then run `triage.py` once in each plan. It gives every slice its band. Nothing else changes: an old `state.json` is read as it is.
+- **From relay 2:** update the skill, then run `triage.py` once in each plan. It gives every slice its band. If you had already agreed to local commits, also run `state.py config commits true`. Nothing else changes: an old `state.json` is read as it is.
 - **From relay 1:** the slice table moved from `PLAN.md` to `state.json`, and `STATE.md` is generated. Ask Claude to migrate the plan: it runs `state.py init <project>` (which keeps `PLAN.md` and `LOG.md`), adds the open slices, then regenerates `STATE.md` with `board.py --force`.
 
 ## relay and Anthropic's long-running harness

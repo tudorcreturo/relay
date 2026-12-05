@@ -9,6 +9,7 @@
   "context_close": null,
   "check": "sh scripts/check.sh",
   "check_fast": null,
+  "commits": true,
   "env_check": null,
   "finish_line": "A visitor can see the projects and open any of them full screen, on a phone, on the live site.",
   "milestones": [
@@ -23,7 +24,7 @@
   "mirror_dir": null,
   "clones_dir": null
  },
- "head": "a7f0661",
+ "head": "3a6b70a",
  "queue": [
   {
    "id": "U1",
@@ -95,10 +96,10 @@
    ],
    "why": "feature for \"See the projects\"",
    "started": "2026-12-05T13:58:00+02:00",
+   "base": "a1b6d5b",
    "evidence": "grid seen at 375, 768 and 1280 px",
    "minutes": 44,
    "finished": "2026-12-05T14:42:00+02:00",
-   "head": "a7f0661",
    "shot": "handoffs/S1/grid-375.png"
   },
   {
@@ -129,7 +130,8 @@
     0
    ],
    "why": "feature for \"See the projects\"",
-   "started": "2026-12-05T15:31:00+02:00"
+   "started": "2026-12-05T15:31:00+02:00",
+   "base": "3a6b70a"
   },
   {
    "id": "S3",
@@ -268,8 +270,13 @@
    "check": null
   }
  ],
- "decisions": [],
- "questions": [],
+ "decisions": [
+  "12/05 13:45 Static site, no framework (provisional: revisit only if the gallery needs it)",
+  "12/05 13:47 Categories: web, print, photo (provisional)"
+ ],
+ "questions": [
+  "R1.3: should a click on a card open the gallery, or a page about the project first?"
+ ],
  "notes": [],
  "parking": [
   "a contact form (after launch)"
@@ -279,8 +286,8 @@
    "milestone": "See the projects",
    "at": "2026-12-05T15:05:00+02:00",
    "what": "saw all six cards on my laptop",
-   "head": "a7f0661",
-   "env": "commit a7f0661"
+   "head": "3a6b70a",
+   "env": "commit 3a6b70a"
   }
  ],
  "resume": {

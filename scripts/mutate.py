@@ -10,7 +10,8 @@ the tests do not check that place.
 mutations.json: [{"name": "free shipping edge", "file": "src/cart.js", "find": "...", "replace": "..."}]
 
 Each "find" must occur exactly once. Files are restored after every run, also on Ctrl+C.
-Run it in a worker's clone, not in a tree you are editing. Exit code 0: every mutation was caught.
+It changes files while it runs: use a helper's clone, or your own tree while nothing else edits
+it. Exit code 0: every mutation was caught.
 """
 import argparse
 import json

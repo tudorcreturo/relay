@@ -70,7 +70,8 @@ class Case(unittest.TestCase):
 
     def done(self, item_id, *extra):
         self.run_ok("slices", "start", item_id, "--force")
-        self.run_ok("slices", "finish", item_id, "--evidence", "seen working", *extra)
+        minutes = () if "--minutes" in extra else ("--minutes", "5")
+        self.run_ok("slices", "finish", item_id, "--evidence", "seen working", *minutes, *extra)
 
     def git(self, folder, *args):
         return subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True,
@@ -219,7 +220,7 @@ class SliceTests(Case):
         self.add("b")
         for item in ("F1", "F2"):
             self.run_ok("slices", "start", item)
-            self.run_ok("slices", "finish", item, "--evidence", "ok")
+            self.run_ok("slices", "finish", item, "--evidence", "ok", "--minutes", "5")
         self.run_ok("slices", "ask", "F2", "keep it?")
         self.assertIn("would move: slices 1", self.run_ok("archive", "--dry-run"))
         self.assertEqual(len(self.state()["queue"]), 2)
@@ -431,7 +432,7 @@ class TriageTests(Case):
         self.assertEqual(self.order(), ["F3", "B1", "F1", "F2"])
         self.assertIn("moved by the user", self.run_fail("triage", "--decide", "F3", "--band", "later",
                                                          "--reason", "x"))
-        self.assertIn("(moved by the user)", self.run_ok("triage", "--explain"))
+        self.assertIn("c · moved by the user\n", self.run_ok("triage", "--explain"))
 
     def test_leftovers_follow_their_slice_and_needed_slices_rise(self):
         self.add("gallery")
@@ -510,9 +511,10 @@ class CycleTests(Case):
         self.run_ok("slices", "start", "F1")
         self.run_ok("slices", "deliver", "F1")
         self.handoff("F1", "done")
-        self.assertIn("No proof picture", self.run_ok("slices", "finish", "F1", "--evidence", "seen"))
+        self.assertIn("No proof picture", self.run_ok("slices", "finish", "F1", "--evidence", "seen",
+                                                      "--minutes", "12"))
         item = self.item("F1")
-        self.assertEqual(item["head"], self.git(self.root, "rev-parse", "--short", "HEAD"))
+        self.assertEqual(item["base"], self.git(self.root, "rev-parse", "--short", "HEAD"))
         self.assertTrue(item["finished"] and item["delivered"] and item["created"])
         self.assertIsNotNone(self.state()["durations"][0]["check"])
         self.assertIn("no proof picture: F1", self.run_ok("board"))
@@ -560,9 +562,12 @@ class CycleTests(Case):
         self.env["RELAY_POWER"] = "ac"
         self.assertEqual(self.run_ok("state", "power").strip(), "ac")
         self.assertIn("Work only in your clone", (self.plan / "RULES.md").read_text())
+        self.assertTrue((self.plan / "handoffs" / "reports").is_dir())
         self.assertIn(".backup-last.json", (self.plan / ".gitignore").read_text())
         self.assertEqual(self.state()["config"]["context_close"], 250000)
         self.assertEqual(self.state()["version"], 3)
+        self.run_ok("state", "init", "other", "--goal", "A page that lists recipes.")
+        self.assertIn("**Goal:** A page that lists recipes.", (self.root / "plan" / "other" / "PLAN.md").read_text())
 
 
 class BoardHealthTests(Case):
@@ -803,6 +808,160 @@ class SlotPoolTests(Case):
         self.run_ok("slot", *base, "--name", "screen", "--", sys.executable, "-c", "pass")
         self.assertTrue((self.root / "slots" / "screen" / "slot-1.lock").exists())
         self.run_fail("slot", *base, "--name", "../up", "--", sys.executable, "-c", "pass", code=2)
+
+
+class TrialFixTests(Case):
+    """What the first cold-read trial of the skill found."""
+
+    def test_the_lock_follows_a_title_that_changes(self):
+        self.run_ok("state", "lock", "--owner", "relay 12/05 16:11 state")
+        self.run_ok("state", "lock", "--owner", "relay 12/05 16:11 S1")
+        self.assertIn("Locked by", self.run_fail("state", "lock", "--owner", "relay 12/05 17:40 state"))
+        out = self.run_ok("state", "close", "--session", "relay 12/05 16:11 S2", "--next", "n")
+        self.assertFalse((self.plan / ".active").exists())
+        self.assertNotIn("lock stays", out)
+        self.run_ok("state", "lock", "--owner", "relay 12/05 17:40 state")
+        out = self.run_ok("state", "close", "--session", "relay 12/05 16:11 S2", "--next", "n")
+        self.assertIn("The lock stays: it belongs to another chat ('relay 12/05 17:40 state')", out)
+        self.assertTrue((self.plan / ".active").exists())
+
+    def test_dirty_ignores_the_plan_and_claude_folders(self):
+        self.repository()
+        (self.root / ".claude" / "skills").mkdir(parents=True)
+        (self.root / ".claude" / "skills" / "x.md").write_text("x")
+        self.assertNotIn("DIRTY", self.run_ok("state", "status"))
+        (self.root / "notes.txt").write_text("x")
+        self.assertIn("DIRTY: 1 uncommitted", self.run_ok("state", "status"))
+
+    def test_a_commit_of_the_plan_folder_alone_is_not_stale(self):
+        self.repository()
+        self.run_ok("state", "close", "--session", "relay 12/05 16:11 S1", "--next", "n")
+        self.git(self.root, "add", "plan")
+        self.git(self.root, "commit", "-qm", "relay: close")
+        self.assertNotIn("STALE", self.run_ok("state", "status"))
+        (self.root / "app.txt").write_text("two\n")
+        self.git(self.root, "commit", "-qam", "work done outside relay")
+        self.assertIn("STALE: HEAD is", self.run_ok("state", "status"))
+
+    def test_scripts_print_the_time_line_and_the_title(self):
+        line = r"^\d\d:\d\d - nothing in progress$"
+        self.assertRegex(self.run_ok("state", "status").splitlines()[-1], line)
+        self.assertRegex(self.run_ok("board").splitlines()[-1], line)
+        self.assertRegex(self.run_ok("state", "resume"), r"title for this chat: relay \d\d/\d\d \d\d:\d\d state")
+        out = self.run_ok("state", "close", "--session", "relay 12/05 16:11 S1", "--next", "n", "--context", "9000")
+        self.assertRegex(out.splitlines()[0], line)
+        self.assertEqual(out.splitlines()[-1], "Continue in this chat.")
+        self.assertIn("If the user says that chat is gone", self.run_fail("state", "resume", code=10))
+
+    def test_start_keeps_the_rollback_point_and_finish_wants_a_real_duration(self):
+        self.repository()
+        self.add("a")
+        head = self.git(self.root, "rev-parse", "--short", "HEAD")
+        self.assertIn("rollback point: commit %s" % head, self.run_ok("slices", "start", "F1"))
+        self.assertEqual(self.item("F1")["base"], head)
+        refused = self.run_fail("slices", "finish", "F1", "--evidence", "ok")
+        self.assertIn("NOT FINISHED: nothing in the project changed since `slices.py start F1`", refused)
+        self.assertIn("pass the real time with --minutes", refused)
+        self.assertEqual(self.item("F1")["status"], "doing")
+        (self.root / "app.txt").write_text("the work\n")
+        self.assertIn("F1 done in 1 min", self.run_ok("slices", "finish", "F1", "--evidence", "ok"))
+        self.add("b")
+        self.run_ok("slices", "start", "F2")
+        self.git(self.root, "commit", "-qam", "the work, committed before finish")
+        self.patch(F2={"started": ago(1)})
+        self.assertIn("F2 done in 60 min", self.run_ok("slices", "finish", "F2", "--evidence", "ok"))
+
+    def test_files_left_from_before_do_not_count_as_work(self):
+        self.repository()
+        (self.root / "notes.txt").write_text("left by an earlier manual check\n")
+        (self.root / "app.txt").write_text("edited before the slice started\n")
+        self.add("a")
+        self.run_ok("slices", "start", "F1")
+        self.assertIn("NOT FINISHED", self.run_fail("slices", "finish", "F1", "--evidence", "ok"))
+        (self.root / "notes.txt").write_text("now with the work of the slice in it\n")
+        self.assertIn("F1 done", self.run_ok("slices", "finish", "F1", "--evidence", "ok"))
+
+    def test_outside_git_only_the_clock_can_tell(self):
+        self.add("a")
+        self.run_ok("slices", "start", "F1")
+        self.assertIn("NOT FINISHED", self.run_fail("slices", "finish", "F1", "--evidence", "ok"))
+        self.patch(F1={"started": ago(0.5)})
+        self.assertIn("F1 done in 30 min", self.run_ok("slices", "finish", "F1", "--evidence", "ok"))
+
+    def test_a_slice_shows_its_contract(self):
+        self.add("gallery", "--done-when", "arrows and Esc work", "--writes", "js/gallery.js", "--brief", "b.md",
+                 "--name", "Gallery", "--description", "Photos open full screen.")
+        self.add("bare")
+        out = self.run_ok("slices", "start", "F1")
+        for text in ("done when: arrows and Esc work", "writes: js/gallery.js", "brief: b.md"):
+            self.assertIn(text, out)
+        shown = self.run_ok("slices", "show", "F1")
+        for text in ("F1 [doing] feature: gallery", "band: planned (feature)", "description: Photos open full screen.",
+                     "done when: arrows and Esc work"):
+            self.assertIn(text, shown)
+        self.assertIn("done when: MISSING", self.run_ok("slices", "show", "F2"))
+        self.run_fail("slices", "show", "F9")
+
+    def test_the_log_entry_takes_its_time_from_the_clock(self):
+        self.run_ok("state", "log", "--session", "relay 12/05 16:24 F1", "F1 done,   est 40 real 31", "one decision")
+        self.run_ok("state", "log", "--session", "relay 12/05 17:40 F2", "F2 done")
+        rows = (self.plan / "LOG.md").read_text().splitlines()
+        self.assertEqual(rows[0], "# Log")
+        self.assertRegex(rows[2], r"^## relay 12/05 17:40 F2 \(logged \d\d/\d\d \d\d:\d\d\)$")
+        self.assertEqual(rows[3], "- F2 done")
+        self.assertRegex(rows[5], r"^## relay 12/05 16:24 F1 \(logged ")
+        self.assertEqual(rows[6:8], ["- F1 done, est 40 real 31", "- one decision"])
+
+    def test_a_slice_can_go_before_another_when_the_work_needs_it(self):
+        self.add("one")
+        self.add("two")
+        self.assertIn("planned (before F1)", self.run_ok("slices", "add", "split the big file", "--kind", "chore",
+                                                         "--before", "F1"))
+        self.assertEqual(self.order(), ["C1", "F1", "F2"])
+        self.assertNotIn("pinned", self.item("C1"))
+        self.run_ok("triage", "--full")
+        self.assertEqual(self.order(), ["C1", "F1", "F2"])
+        self.assertIn("no open slice F9", self.run_fail("slices", "add", "x", "--before", "F9"))
+
+    def test_one_worker_gets_no_crowded_file_alarm(self):
+        for name in ("one", "two", "three"):
+            self.add(name, "--writes", "app.py")
+        self.assertNotIn("crowded", self.run_ok("board"))
+        self.run_ok("state", "config", "max_workers", "3")
+        self.assertIn("crowded file: 3 ready slices wait for app.py", self.run_ok("board"))
+
+    def test_agreed_commits_show_everywhere(self):
+        self.repository()
+        self.assertIn("commits = False", self.run_ok("state", "config", "commits"))
+        self.assertIn("local commits: not agreed", self.run_ok("state", "status"))
+        self.assertNotIn("not in git yet", self.run_ok("board"))
+        self.run_ok("state", "config", "commits", "true")
+        self.run_ok("state", "config", "milestones", '["Sign up", "Checkout"]')
+        status = self.run_ok("state", "status")
+        self.assertIn("local commits: agreed", status)
+        self.assertIn("milestones: [ ] Sign up; [ ] Checkout", status)
+        self.assertIn("not in git yet: plan/demo", self.run_ok("board"))
+        self.assertIn("tagged accepted/sign-up", self.run_ok("state", "accept", "Sign up"))
+        self.assertIn("milestones: [x] Sign up; [ ] Checkout", self.run_ok("state", "status"))
+        self.git(self.root, "add", "plan")
+        self.git(self.root, "commit", "-qm", "plan")
+        self.assertNotIn("not in git yet", self.run_ok("board"))
+
+    def test_a_decision_travels_with_its_slice(self):
+        self.add("shopping list")
+        self.run_ok("questions", "--ask", "Sort by aisle or by name?")
+        self.run_ok("questions", "--ask", "Which colours?")
+        out = self.run_ok("questions")
+        self.assertIn("(general 1) Sort by aisle or by name?", out)
+        self.assertIn("(general 2) Which colours?", out)
+        self.assertIn("No general question number 7", self.run_fail("questions", "--decide", "x", "--clear-general", "7"))
+        self.assertEqual(self.state()["decisions"], [])
+        self.run_ok("questions", "--decide", "sort by aisle", "--clear-general", "1", "--note", "F1")
+        self.assertEqual(self.state()["questions"], ["Which colours?"])
+        self.assertRegex(self.run_ok("state", "status"), r"decision: \d\d/\d\d \d\d:\d\d sort by aisle")
+        self.assertRegex(self.run_ok("slices", "start", "F1"), r"decided: \d\d/\d\d \d\d:\d\d sort by aisle")
+        self.run_ok("questions", "--decide", "blue", "--clear-general")
+        self.assertEqual(self.state()["questions"], [])
 
 
 if __name__ == "__main__":

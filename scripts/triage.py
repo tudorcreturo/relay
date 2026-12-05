@@ -173,6 +173,15 @@ def full(state):
             item.pop("ambiguous", None)
             loose.insert(loose.index(parent) + 1, item)
     for item in list(loose):
+        target = next((i for i in loose if i is not item and i["id"] == item.get("before")
+                       and i["status"] not in lib.CLOSED), None)
+        if target and item["status"] not in lib.CLOSED:
+            # A slice added with --before keeps its place in front of that slice.
+            loose.remove(item)
+            item.update(band=target["band"], rank=list(target["rank"]), why="before %s" % target["id"])
+            item.pop("ambiguous", None)
+            loose.insert(loose.index(target), item)
+    for item in list(loose):
         lift_needs(state, item)
     for position, item in fixed:
         loose.insert(min(position, len(loose)), item)
@@ -186,7 +195,8 @@ def explain(state):
             if band == lib.LINE:
                 rows.append("---- the line: what is below waits for the finish line ----")
             rows.append(BAND_TITLE.get(band, "not placed yet (run triage.py)"))
-        flags = (" (moved by the user)" if item.get("pinned") else "") + (" AMBIGUOUS" if item.get("ambiguous") else "")
+        moved = item.get("pinned") and item.get("why") != "moved by the user"
+        flags = (" (moved by the user)" if moved else "") + (" AMBIGUOUS" if item.get("ambiguous") else "")
         rows.append("  %2d. %s [%s] %s · %s%s" % (number, item["id"], item["status"],
                                                  item.get("name") or item["title"], item.get("why", "?"), flags))
     return rows or ["the queue is empty"]

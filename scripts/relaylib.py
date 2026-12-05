@@ -8,6 +8,7 @@ import fcntl
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,7 @@ DEFAULT_CONFIG = {
     "context_close": None,
     "check": None,
     "check_fast": None,
+    "commits": False,
     "env_check": None,
     "finish_line": None,
     "milestones": [],
@@ -46,6 +48,9 @@ LOCK_TTL = 2 * 3600       # a session lock older than this is considered abandon
 CACHE_TTL = 50 * 60       # "continue in the same chat" is only worth it this long
 DURATIONS_KEPT = 30
 BACKUP_MAX_HOURS = {"git": 3.0, "mirror": 26.0}
+
+
+SESSION = re.compile(r"(relay \d\d/\d\d \d\d:\d\d)\b")
 
 
 def die(message, code=1):
@@ -213,6 +218,43 @@ def overlaps(first, second):
 def handoff_path(plan, item_id):
     found = sorted((plan / "handoffs").glob("**/%s-handoff.md" % item_id), key=os.path.getmtime)
     return found[-1] if found else None
+
+
+def same_session(first, second):
+    """True if two titles name the same build chat. Only the last part of a title changes
+    while a chat works ("relay 12/05 16:11 state" becomes "relay 12/05 16:11 F3")."""
+    if first == second:
+        return True
+    a, b = SESSION.match(first or ""), SESSION.match(second or "")
+    return bool(a and b and a.group(1) == b.group(1))
+
+
+def eta_line(state):
+    """HH:MM - ~N min left: F3 (helper), B2 (check). Rough by design: it leans on logged durations."""
+    durations = state["durations"]
+    checks = [d["check"] for d in durations if d.get("check")]
+    measured = len(checks) >= 3
+    check = statistics.median(checks) if measured else 15
+    worker = "helper" if state["config"]["pace"] == "parallel" else "this chat"
+    flying = []
+    for item in state["queue"]:
+        if item["status"] == "doing":
+            samples = [d["minutes"] for d in durations if d.get("model") == item.get("model")]
+            if len(samples) < 3:
+                samples = [d["minutes"] for d in durations]
+            measured = measured and len(samples) >= 3
+            total = statistics.median(samples) if len(samples) >= 3 else 45
+            flying.append((max(5, total - minutes_since(item["started"])), "%s (%s)" % (item["id"], worker)))
+        elif item["status"] == "review":
+            flying.append((check, "%s (check)" % item["id"]))
+    clock = now().strftime("%H:%M")
+    if not flying:
+        return "%s - nothing in progress" % clock
+    # Workers run side by side; verification is one at a time.
+    left = max(minutes for minutes, _ in flying) + check * (len(flying) - 1)
+    return "%s - ~%d min left: %s%s" % (clock, max(5, int(5 * round(left / 5))),
+                                        ", ".join(name for _, name in flying),
+                                        "" if measured else " (a guess: fewer than 3 slices measured)")
 
 
 def open_questions(state):

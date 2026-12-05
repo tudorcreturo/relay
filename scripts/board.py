@@ -5,10 +5,14 @@ One row per slice, in plain words where the slice has them, the evidence that it
 two lists that keep the queue healthy:
 
   alarms        something is going wrong: redone, delivered without a handoff, running for too
-                long, done without evidence, a file that many ready slices wait for, a visible
-                change delivered without its proof picture, a plan without history or backup
+                long, done without evidence, a visible change delivered without its proof
+                picture, a plan without history or backup, and with several workers a file
+                that many ready slices wait for
   housekeeping  small things to settle in this cycle: slices without a plain description,
-                slices that triage could not place, slices with the same title
+                slices that triage could not place, slices with the same title, a plan
+                folder that is not in git yet
+
+The last line it prints is the time line that starts the next message to the user.
 
   board.py [--plan plan/<slug>] [--stale-minutes 90] [--force] [--strict]
 
@@ -57,7 +61,8 @@ def alarms(plan, state, stale):
             found.append("stalled?: %s started %d min ago" % (item["id"], lib.minutes_since(item["started"])))
         if item["status"] == "done" and not item.get("evidence"):
             found.append("no evidence: %s is marked done" % item["id"])
-    for path, ids in crowded(items):
+    # One worker takes slices one after another anyway: a shared file only hurts parallel work.
+    for path, ids in crowded(items) if config["max_workers"] > 1 else ():
         found.append("crowded file: %d ready slices wait for %s (%s). Split the file first, by moves only."
                      % (len(ids), path, some(ids)))
     if config.get("proof_shots"):
@@ -80,9 +85,14 @@ def alarms(plan, state, stale):
     return found
 
 
-def housekeeping(state):
+def housekeeping(plan, state):
     items = [i for i in state["queue"] if i["status"] not in lib.CLOSED]
     found = []
+    root = lib.project_root(plan)
+    if (state["config"].get("commits") and lib.git(root, "rev-parse", "--git-dir")
+            and lib.git(root, "ls-files", "--error-unmatch", str(plan / "state.json")) is None):
+        found.append("not in git yet: %s (commit it together with the next slice, so the queue has a history)"
+                     % plan.relative_to(root))
     plain = [i["id"] for i in items if not i.get("description")]
     if plain:
         found.append("describe: %s (slices.py update <id> --name \"...\" --description \"...\")" % some(plain))
@@ -132,7 +142,7 @@ def render(plan, state, stale):
         out.append("- **finish line:** %s" % state["config"]["finish_line"])
     out += ["- **in and out:** %s" % per_day(plan, state), "- **generated:** %s" % lib.stamp(), "", "## Alarms", ""]
     out += ["- " + a for a in alarms(plan, state, stale)] or ["- none"]
-    chores = housekeeping(state)
+    chores = housekeeping(plan, state)
     if chores:
         out += ["", "## Housekeeping", ""] + ["- " + c for c in chores]
     if names:
@@ -182,11 +192,12 @@ def main():
     print("%s: %d slices, %d alarms" % (target.name, len(state["queue"]), len(found)))
     for text in found:
         print("- " + text)
-    chores = housekeeping(state)
+    chores = housekeeping(plan, state)
     if chores:
         print("housekeeping:")
         for text in chores:
             print("- " + text)
+    print(lib.eta_line(state))
     if args.strict and found:
         raise SystemExit(1)
 

@@ -33,19 +33,18 @@ Run `state.py power` at the start and before each code worker. On battery, start
    - Keep at least 5 slices ready with briefs. Preparing them is the 4th place's job; do not wait for the user.
    - A slice with no `writes` runs alone, so fill it from the brief (`slices.py update <id> --writes ...`).
    - From the `internal` band take one batch per cycle, in the 4th place.
-4. **Start.** For each slice: write the brief to `plan/<slug>/handoffs/<id>/<id>-brief.md`, make a clone (`git clone <project> ../<project>-agents/<id>`), note its base commit in the brief, `slices.py start <id> --model <model>`, start the helper.
+4. **Start.** For each slice: `slices.py start <id> --model <model>` (it prints the base commit and the decisions that concern the slice), write the brief with both to `plan/<slug>/handoffs/<id>/<id>-brief.md`, make a clone (`git clone <project> ../<project>-agents/<id>`), start the helper.
 5. **Verify** each handoff, one at a time, in arrival order: `slices.py deliver <id>`, then the section "Verifying a handoff".
-6. **Commit and install.** Apply the verified patch (`git apply --index <patch>`) and commit locally (only with the user's agreement). If the user agreed to installs, a visible feature is installed in the same cycle as its commit, never at the end of a batch. After installing, run `state.py env` and tell the user in one line if what they run is behind the last commit.
-7. **State**, in as few calls as possible:
+6. **State**, in as few calls as possible, joined by `&&`:
+   - apply the verified patch: `git apply --index <patch>`;
    - `usage.py --slice <id>`: note what it flags (over the threshold, cold turns) and split the next slice of that kind smaller, or start it as a session;
    - `slices.py finish <id> --evidence "..." --minutes <measured> --shot <picture>`;
    - `slices.py ask <id> "<milestone>: <question>"` for each open question, with the milestone in front ("General:" if none);
    - leftovers and shortcuts from the handoff: `slices.py add "..." --kind chore --from <id>`, each with its plain name and description;
-   - the "Map row" from the handoff goes into `FEATURES.md`, and its "What's new" line into the product's own list if it has one, both in the same commit as the slice;
-   - `archive.py`, then `board.py`: settle its housekeeping. If it shows a crowded file, add a slice that splits that file first, by moves only;
-   - `backup.py --mirror` if a mirror is set up (if it fails, say so in one line and go on);
-   - tell the user in one line what finished and which chats they can archive.
-   Then fill the free place, without waiting for the other helpers.
+   - the "Map row" from the handoff goes into `FEATURES.md`, and its "What's new" line into the product's own list if it has one;
+   - `archive.py`, then `board.py`: settle its housekeeping. If it shows a crowded file, add a slice that splits that file, by moves only, with `--before <the first slice that writes it>`;
+   - `backup.py --mirror` if a mirror is set up (if it fails, say so in one line and go on).
+7. **Commit and install.** Commit locally (only if `state.py status` says local commits are agreed), one commit per slice: the code and `plan/<slug>/` together. If the user agreed to installs, a visible feature is installed in the same cycle as its commit, never at the end of a batch. After installing, run `state.py env` and tell the user in one line if what they run is behind the last commit. Tell them in one line what finished and which chats they can archive. Then fill the free place, without waiting for the other helpers.
 
 ## Session or subagent
 
@@ -79,6 +78,6 @@ A brief for a bug the user reported starts from the user's evidence (their steps
 
 ## Going back
 
-- Every slice has a rollback point: a commit, or a tag `relay/<id>-start`.
-- When the user accepts a milestone: `state.py accept "<milestone>" --what "..." --tag`. The tag marks "here it worked": a later regression is searched between it and HEAD (`git bisect`).
+- Every slice has a rollback point: the commit that `slices.py start` recorded.
+- When the user accepts a milestone: `state.py accept "<milestone>" --what "..."`. With local commits agreed it tags the commit. The tag marks "here it worked": a later regression is searched between it and HEAD (`git bisect`).
 - Before replacing what the user runs, keep the previous build next to it. Two places overwritten in turn are enough, plus one build per accepted milestone. Going back then takes a minute and needs no rebuild.

@@ -5,8 +5,9 @@
                         [--brief PATH] [--done-when TEXT] [--needs S1,S2]
                         [--name "plain name"] [--description "what the user sees when it is done"]
                         [--from R3.2|F4|questions] [--milestone NAME] [--tags env,flow,loss,repro,later]
-                        [--batch THEME] [--top]
+                        [--batch THEME] [--before ID] [--top]
   slices.py list [--all]
+  slices.py show <id>            one slice in full: "done when", files, brief, decisions, questions
   slices.py next [--below-line]  slices that can start now, without sharing files
   slices.py start <id>
   slices.py deliver <id>         the worker is done, waiting for verification
@@ -20,11 +21,18 @@
 
 A new slice is placed in its band by the rules in triage.py. After that the order belongs to
 the user: only `move` rearranges it, and a moved slice is never touched again by the rules.
+--before ID is for an order that the work itself needs (split a file before the slices that
+write it); --top and `move` are for the user's own wish.
+`start` starts the clock, records the commit the slice starts from (its rollback point) and
+prints the slice's contract: run it before touching a file. `finish` refuses a slice when
+nothing in the project changed since `start`, because then the work was done before it.
 --name (at most 60 characters) and --description (at most 400) are written for someone who
 does not read code: what they will see in the product when the slice is done.
 All commands accept --plan plan/<slug>.
 """
 import argparse
+import hashlib
+import os
 import statistics
 
 import relaylib as lib
@@ -32,6 +40,7 @@ import triage
 
 PREFIX = {"bug": "B", "feature": "F", "docs": "D", "test": "T", "chore": "C", "user": "U"}
 TAGS = ("env", "flow", "loss", "repro", "later")
+QUICK = 60      # seconds: outside git, a slice "finished" sooner than this was started after the work
 TEXT_FIELDS = ("title", "brief", "done_when", "model", "name", "description", "milestone", "batch", "shot")
 
 
@@ -85,6 +94,44 @@ def line(item):
     return "%s [%s] %s%s: %s" % (item["id"], item["status"], item["kind"], model, item["title"])
 
 
+def contract(item):
+    """What whoever builds the slice must know, so nobody reads state.json by hand."""
+    rows = ["done when: %s" % (item.get("done_when") or "MISSING, write one first: slices.py update %s --done-when \"...\""
+                               % item["id"])]
+    if item.get("writes"):
+        rows.append("writes: %s" % ", ".join(item["writes"]))
+    if item.get("brief"):
+        rows.append("brief: %s" % item["brief"])
+    rows += ["decided: %s" % note for note in item.get("notes", [])]
+    return rows
+
+
+def fingerprint(plan):
+    """A short hash of the project's files as they are now, without the plan and Claude's own folder.
+    None outside a git repository."""
+    root = lib.project_root(plan)
+    head = lib.git(root, "rev-parse", "HEAD")
+    if head is None:
+        return None
+    paths = ("--", ".", ":(exclude)plan", ":(exclude).claude")
+    parts = [head, lib.git(root, "diff", "HEAD", *paths) or ""]
+    for name in (lib.git(root, "ls-files", "--others", "--exclude-standard", *paths) or "").splitlines():
+        try:
+            seen = os.stat(os.path.join(str(root), name))
+            parts.append("%s %d %d" % (name, seen.st_size, seen.st_mtime_ns))
+        except OSError:
+            parts.append(name)
+    return hashlib.sha1("\n".join(parts).encode("utf-8", "replace")).hexdigest()[:12]
+
+
+def untouched(plan, item):
+    """True if nothing in the project changed since `start`: the work was done before it, or not at all."""
+    now = fingerprint(plan)
+    if now is None:         # not a git repository: only the clock can tell
+        return lib.minutes_since(item["started"]) * 60 < QUICK
+    return "tree" in item and item["tree"] == now
+
+
 def placed(item):
     text = "%s (%s)" % (item.get("band", "?"), item.get("why", "?"))
     if item.get("ambiguous"):
@@ -120,6 +167,14 @@ def cmd_add(args, plan):
         if args.top:
             item.update(band="now", rank=[0], why="moved by the user", pinned=True)
             state["queue"].insert(0, item)
+        elif args.before:
+            target = next((i for i in state["queue"] if i["id"] == args.before and i["status"] not in lib.CLOSED),
+                          None)
+            if target is None:
+                lib.die("--before: no open slice %s in the queue." % args.before)
+            item.update(band=target.get("band") or "planned", rank=list(target.get("rank") or [1]),
+                        why="before %s" % target["id"], before=target["id"])
+            state["queue"].insert(state["queue"].index(target), item)
         else:
             triage.place(state, item)
     print("added %s -> %s" % (line(item), placed(item)))
@@ -134,6 +189,25 @@ def cmd_list(args, plan):
         below = below or item.get("band") == lib.LINE
         rows.append(line(item))
     print("\n".join(rows) or "the queue is empty")
+
+
+def cmd_show(args, plan):
+    state = lib.load(plan)
+    item = next((i for i in state["queue"] + lib.archived(plan) if i["id"] == args.id), None)
+    if item is None:
+        lib.die("No slice with id %s." % args.id)
+    rows = [line(item), "band: %s (%s)" % (item.get("band", "?"), item.get("why", "?"))]
+    for label, key in (("name", "name"), ("description", "description"), ("milestone", "milestone")):
+        if item.get(key):
+            rows.append("%s: %s" % (label, item[key]))
+    rows += contract(item)
+    if item.get("needs"):
+        rows.append("needs: %s" % ", ".join(item["needs"]))
+    rows += ["question: %s" % question for question in item.get("questions", [])]
+    for label, key in (("evidence", "evidence"), ("reason", "reason"), ("rollback point", "base")):
+        if item.get(key):
+            rows.append("%s: %s" % (label, item[key]))
+    print("\n".join(rows))
 
 
 def cmd_next(args, plan):
@@ -178,12 +252,16 @@ def cmd_start(args, plan):
             reasons.append("it is a step for the user")
         if reasons and not args.force:
             lib.die("%s cannot start: %s (use --force only if the user says so)" % (item["id"], "; ".join(reasons)))
-        item.update(status="doing", started=lib.stamp(), attempts=item.get("attempts", 0) + 1)
+        item.update(status="doing", started=lib.stamp(), attempts=item.get("attempts", 0) + 1,
+                    base=lib.head(plan), tree=fingerprint(plan))
         item.pop("reason", None)
         item.pop("delivered", None)
         if args.model:
             item["model"] = args.model
     print("started %s (attempt %d)" % (item["id"], item["attempts"]))
+    if item["base"]:
+        print("rollback point: commit %s" % item["base"])
+    print("\n".join(contract(item)))
     if item["attempts"] > 2:
         print("Third attempt or more: split it, or mark it blocked and say why.")
 
@@ -207,10 +285,13 @@ def cmd_finish(args, plan):
             lib.die("%s is %s: only a started slice can be finished." % (item["id"], item["status"]))
         minutes = args.minutes
         if minutes is None:
-            minutes = round(lib.minutes_since(item["started"]))
+            if untouched(plan, item):
+                lib.die("NOT FINISHED: nothing in the project changed since `slices.py start %s`. If the work "
+                        "was done before `start`, pass the real time with --minutes N: estimates are built "
+                        "from these numbers." % item["id"])
+            minutes = max(1, round(lib.minutes_since(item["started"])))
         check = round(lib.minutes_since(item["delivered"])) if item.get("delivered") else None
-        item.update(status="done", evidence=args.evidence.strip(), minutes=minutes, finished=lib.stamp(),
-                    head=lib.head(plan))
+        item.update(status="done", evidence=args.evidence.strip(), minutes=minutes, finished=lib.stamp())
         if args.shot:
             item["shot"] = args.shot
         state["durations"].append({"id": item["id"], "model": item.get("model"), "minutes": minutes, "check": check})
@@ -300,32 +381,7 @@ def cmd_estimate(args, plan):
 
 
 def cmd_eta(args, plan):
-    """HH:MM - ~N min left: F3 (helper), B2 (check). Rough by design: it leans on logged durations."""
-    state = lib.load(plan)
-    durations = state["durations"]
-    checks = [d["check"] for d in durations if d.get("check")]
-    measured = len(checks) >= 3
-    check = statistics.median(checks) if measured else 15
-    worker = "helper" if state["config"]["pace"] == "parallel" else "this chat"
-    flying = []
-    for item in state["queue"]:
-        if item["status"] == "doing":
-            samples = [d["minutes"] for d in durations if d.get("model") == item.get("model")]
-            if len(samples) < 3:
-                samples = [d["minutes"] for d in durations]
-            measured = measured and len(samples) >= 3
-            total = statistics.median(samples) if len(samples) >= 3 else 45
-            flying.append((max(5, total - lib.minutes_since(item["started"])), "%s (%s)" % (item["id"], worker)))
-        elif item["status"] == "review":
-            flying.append((check, "%s (check)" % item["id"]))
-    clock = lib.now().strftime("%H:%M")
-    if not flying:
-        print("%s - nothing in progress" % clock)
-        return
-    # Workers run side by side; verification is one at a time.
-    left = max(minutes for minutes, _ in flying) + check * (len(flying) - 1)
-    print("%s - ~%d min left: %s%s" % (clock, max(5, int(5 * round(left / 5))), ", ".join(name for _, name in flying),
-                                       "" if measured else " (a guess: fewer than 3 slices measured)"))
+    print(lib.eta_line(lib.load(plan)))
 
 
 def main():
@@ -345,6 +401,7 @@ def main():
     add.add_argument("--id")
     add.add_argument("--kind", choices=lib.KINDS, default="feature")
     add.add_argument("--top", action="store_true")
+    add.add_argument("--before", metavar="ID")
     update = command("update", cmd_update)
     update.add_argument("--title")
     update.add_argument("--kind", choices=lib.KINDS)
@@ -355,6 +412,7 @@ def main():
             child.add_argument(flag)
         child.add_argument("--from", dest="origin")
     command("list", cmd_list, with_id=False).add_argument("--all", action="store_true")
+    command("show", cmd_show)
     command("next", cmd_next, with_id=False).add_argument("--below-line", action="store_true")
     start = command("start", cmd_start)
     start.add_argument("--model")

@@ -22,9 +22,9 @@ The user decides in seconds, so each point fits in one glance:
 
 When the user says a milestone works ("checkout works on my phone"), record it at once:
 
-`python3 R/scripts/state.py accept "<milestone>" --what "<what they did>"` (add `--tag` if local commits are agreed)
+`python3 R/scripts/state.py accept "<milestone>" --what "<what they did>"`
 
-It stores the exact commit and the user's environment. The finish line is measured on these records.
+The milestone names are in `python3 R/scripts/state.py status`. The script stores the exact commit and the user's environment, and tags the commit when local commits are agreed. The finish line is measured on these records. Say back which milestone you recorded.
 
 ## Probes against a reference (only if the product has one)
 
@@ -40,9 +40,10 @@ The build chat and the helpers never run the reference: what only the reference 
 
 ## Writing the answers, in the same turn
 
-1. For each decision: `python3 R/scripts/questions.py --decide "<decision>" --clear <ids>` (`--clear-general` for questions that belonged to no slice, once they are all answered). It writes `PLAN.md` and `state.json`.
-2. Anything that needs new code or reverses a provisional decision becomes a slice: `python3 R/scripts/slices.py add "..." --from questions --name "..." --description "..."`. The script places it in its band; tell the user where it landed. If it answers AMBIGUOUS, settle it: `python3 R/scripts/triage.py --decide <id> --band <band> --reason "..."`.
-3. `python3 R/scripts/questions.py --mark`, so the next round starts where this one collected.
+1. For each decision: `python3 R/scripts/questions.py --decide "<decision>" --clear <ids>`. For questions that belonged to no slice: `--clear-general <their numbers>`, or `--clear-general` alone once all are answered. It writes `PLAN.md` and `state.json`.
+2. A decision that changes a slice already in the queue: add `--note <id>` to the same command. The slice keeps the decision, and `slices.py start` shows it to whoever builds it. A build chat does not read `PLAN.md` in full.
+3. Anything else that needs new code or reverses a provisional decision becomes a slice: `python3 R/scripts/slices.py add "..." --from questions --name "..." --description "..."`. The script places it in its band; tell the user where it landed. If it answers AMBIGUOUS, settle it: `python3 R/scripts/triage.py --decide <id> --band <band> --reason "..."`.
+4. `python3 R/scripts/questions.py --mark`, so the next round starts where this one collected.
 
 ## Close
 

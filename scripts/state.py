@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """Create a plan, show it compactly, lock it, and hand it from one session to the next.
 
-  state.py init <slug> [--title T] [--pace solo|parallel] [--check CMD] [--finish-line TEXT]
+  state.py init <slug> [--title T] [--pace solo|parallel] [--check CMD] [--goal TEXT] [--finish-line TEXT]
   state.py status                          what a new session reads instead of whole files
   state.py resume                          exit code 10: go back to the previous chat
   state.py lock --owner "relay 11/23 18:51"
   state.py unlock --owner "relay 11/23 18:51"
   state.py close --session NAME --next "one sentence" [--context TOKENS] [--usage-limit]
+  state.py log --session "relay 11/23 18:51 F3" "first line" "second line"
+                                           a new entry on top of LOG.md, with the time taken from the clock
   state.py park "an idea that surfaced mid-slice"
-  state.py config <key> <value>            for example: config milestones '["Sign up", "Checkout"]'
+  state.py config <key> [<value>]          without a value it prints the current one; for example:
+                                           config commits true   (the user agreed to local commits)
+                                           config milestones '["Sign up", "Checkout"]'
   state.py accept "Checkout" [--what "bought a book on the installed site"] [--tag]
-                                           the user says a milestone works: recorded with the exact commit
+                                           the user says a milestone works: recorded with the exact commit,
+                                           and tagged when local commits are agreed (or with --tag)
   state.py env                             one line: the commit, and what the user actually runs
   state.py power                           ac, battery or unknown (on battery, only preparation starts)
 
@@ -29,7 +34,7 @@ import relaylib as lib
 
 PLAN_TEMPLATE = """# {title}
 
-**Goal:** (one or two sentences)
+**Goal:** {goal}
 
 **Finish line:** {finish}
 
@@ -41,7 +46,7 @@ PLAN_TEMPLATE = """# {title}
 RULES_FALLBACK = "# Rules for helpers\n\nWork only in your clone. Decide, write it down, hand off on disk.\n"
 IGNORED = ".active\n*.lock\n*.tmp\n.backup-last.json\n.backup.log\n"
 LISTS = ("milestones",)
-FLAGS = ("proof_shots",)
+FLAGS = ("proof_shots", "commits")
 
 
 def cmd_init(args):
@@ -50,7 +55,7 @@ def cmd_init(args):
     plan = Path(args.dir).resolve() / "plan" / args.slug
     if (plan / "state.json").exists():
         lib.die("%s already exists." % (plan / "state.json"))
-    (plan / "handoffs").mkdir(parents=True, exist_ok=True)
+    (plan / "handoffs" / "reports").mkdir(parents=True, exist_ok=True)
     config = dict(lib.DEFAULT_CONFIG)
     config["pace"] = args.pace
     config["max_workers"] = 4 if args.pace == "parallel" else 1
@@ -67,7 +72,8 @@ def cmd_init(args):
     template = Path(__file__).resolve().parent.parent / "references" / "helper-rules.md"
     rules = template.read_text(encoding="utf-8") if template.is_file() else RULES_FALLBACK
     finish = args.finish_line or "(when is this done? what the user must be able to do, in their own setup)"
-    for name, text in (("PLAN.md", PLAN_TEMPLATE.format(title=title, finish=finish)), ("LOG.md", "# Log\n"),
+    goal = args.goal or "(one or two sentences)"
+    for name, text in (("PLAN.md", PLAN_TEMPLATE.format(title=title, goal=goal, finish=finish)), ("LOG.md", "# Log\n"),
                        ("RULES.md", rules), (".gitignore", IGNORED)):
         if not (plan / name).exists():
             lib.write_text(plan / name, text)
@@ -102,11 +108,15 @@ def cmd_status(args, plan):
     print("# %s (%s)" % (state.get("title", plan.name), plan))
     stop = ("stop at %s%% usage" % config["usage_stop"] if config["usage_stop"]
             else "close at %s context tokens" % config.get("context_close"))
-    print("pace: %s, workers: %s, %s, check: %s" % (config["pace"], config["max_workers"], stop,
-                                                   config["check"] or "none"))
+    print("pace: %s, workers: %s, %s, check: %s, local commits: %s"
+          % (config["pace"], config["max_workers"], stop, config["check"] or "none",
+             "agreed" if config.get("commits") else "not agreed"))
     finish = finish_text(state)
     if finish:
         print("finish line: %s" % finish)
+    names, accepted, _ = lib.finish_line(state)
+    if names:
+        print("milestones: " + "; ".join("[%s] %s" % ("x" if name in accepted else " ", name) for name in names))
     counts = {s: sum(i["status"] == s for i in state["queue"]) for s in lib.STATUSES}
     print("slices: " + ", ".join("%s %d" % (s, n) for s, n in counts.items() if n) if state["queue"]
           else "slices: none yet")
@@ -127,6 +137,8 @@ def cmd_status(args, plan):
         print("ambiguous: %s (settle with triage.py --decide)" % ", ".join(unsure))
     if lib.open_questions(state):
         print("open questions: %d (answer them with /relay questions, in another chat)" % lib.open_questions(state))
+    for entry in state["decisions"][-3:]:
+        print("decision: %s" % entry)
     if state["resume"]:
         print("next step: %s" % state["resume"].get("next_step"))
     for note in state["notes"][-2:]:
@@ -137,32 +149,45 @@ def cmd_status(args, plan):
     root = lib.project_root(plan)
     head = lib.git(root, "rev-parse", "--short", "HEAD")
     if head:
-        dirty = lib.git(root, "status", "--porcelain", "--", ".", ":(exclude)plan")
-        if state["head"] and state["head"] != head:
+        # The plan folder and Claude's own folder are not product work.
+        dirty = lib.git(root, "status", "--porcelain", "--", ".", ":(exclude)plan", ":(exclude).claude")
+        # A commit that only saves the plan folder (the closing commit) is not work done outside relay.
+        moved = state["head"] and state["head"] != head and lib.git(
+            root, "diff", "--quiet", state["head"], "HEAD", "--", ".", ":(exclude)plan", ":(exclude).claude") is None
+        if moved:
             print("STALE: HEAD is %s, state was closed at %s. Work happened outside relay." % (head, state["head"]))
         if dirty:
             print("DIRTY: %d uncommitted paths outside plan/." % len(dirty.splitlines()))
     info = lock_info(plan)
     if info and info[1] < lib.LOCK_TTL:
         print("lock: held by '%s', %d min ago" % (info[0], info[1] / 60))
+    print(lib.eta_line(state))
+
+
+def title_line():
+    """The session title, with the time taken from the clock: a time typed from memory drifts."""
+    return "title for this chat: relay %s state" % lib.now().strftime("%m/%d %H:%M")
 
 
 def cmd_resume(args, plan):
     resume = lib.load(plan)["resume"]
     if not resume:
         print("Nothing to resume: start from the queue.")
+        print(title_line())
         return
     age = lib.minutes_since(resume["at"])
     if resume["mode"] == "continue_here" and age * 60 < lib.CACHE_TTL:
         print("Go back to the chat '%s' (closed %d min ago, history still cached)." % (resume["session"], age))
+        print("If the user says that chat is gone, continue here from the lock step.")
         raise SystemExit(10)
     print("Resume here. Next step: %s" % resume["next_step"])
+    print(title_line())
 
 
 def cmd_lock(args, plan):
     with lib.state_lock(plan):
         info = lock_info(plan)
-        if info and info[1] < lib.LOCK_TTL and info[0] != args.owner and not args.force:
+        if info and info[1] < lib.LOCK_TTL and not lib.same_session(info[0], args.owner) and not args.force:
             lib.die("Locked by '%s' %d min ago. Another chat may be working on this plan." % (info[0], info[1] / 60))
         lib.write_text(plan / ".active", args.owner + "\n")
     print("locked: %s" % args.owner)
@@ -172,7 +197,7 @@ def release(plan, owner, force=False):
     info = lock_info(plan)
     if info is None:
         return True
-    if not force and info[0] != owner and info[1] < lib.LOCK_TTL:
+    if not force and not lib.same_session(info[0], owner) and info[1] < lib.LOCK_TTL:
         return False
     os.remove(str(plan / ".active"))
     return True
@@ -193,10 +218,27 @@ def cmd_close(args, plan):
         state["resume"] = {"mode": mode, "session": args.session, "at": lib.stamp(),
                            "context_tokens": args.context, "next_step": args.next}
         state["head"] = lib.head(plan)
-    release(plan, args.session)
+    freed = release(plan, args.session)
+    print(lib.eta_line(state))
+    if not freed:
+        print("The lock stays: it belongs to another chat ('%s')." % lock_info(plan)[0])
     if lib.open_questions(state):
         print("Open questions: %d. Answer them with /relay questions, in another chat." % lib.open_questions(state))
     print("Continue in this chat." if keep else "Open a new chat and type /relay.")
+
+
+def cmd_log(args, plan):
+    path = plan / "LOG.md"
+    body = path.read_text(encoding="utf-8") if path.exists() else "# Log\n"
+    heading = "## %s (logged %s)" % (args.session, lib.now().strftime("%m/%d %H:%M"))
+    entry = heading + "\n" + "\n".join("- " + " ".join(row.split()) for row in args.lines) + "\n"
+    title, _, rest = body.partition("\n")
+    if title.startswith("# "):      # keep the title of the file on top
+        body = title + "\n\n" + entry + ("\n" + rest.lstrip("\n") if rest.strip() else "")
+    else:
+        body = entry + "\n" + body
+    lib.write_text(path, body)
+    print("logged: %s" % heading)
 
 
 def cmd_park(args, plan):
@@ -208,6 +250,9 @@ def cmd_park(args, plan):
 def cmd_config(args, plan):
     if args.key not in lib.DEFAULT_CONFIG:
         lib.die("Unknown key. One of: %s" % ", ".join(lib.DEFAULT_CONFIG))
+    if args.value is None:
+        print("%s = %r" % (args.key, lib.load(plan)["config"][args.key]))
+        return
     if args.key in ("check", "check_fast", "env_check", "finish_line", "backup_remote", "mirror_dir", "clones_dir"):
         value = None if args.value in ("", "null", "none") else args.value
     else:
@@ -252,8 +297,9 @@ def cmd_accept(args, plan):
                  "env": env_line(plan, state["config"])}
         state["acceptances"].append(entry)
         progress = finish_text(state)
+        tag = args.tag or state["config"].get("commits")
     print("accepted: %s (%s)" % (args.milestone, entry["env"]))
-    if args.tag:
+    if tag:
         # The tag marks "here it worked": a later regression is searched between it and HEAD.
         name = "accepted/%s" % lib.slug(args.milestone)
         if lib.git(root, "rev-parse", "-q", "--verify", "refs/tags/" + name):
@@ -306,10 +352,12 @@ def main():
     init.add_argument("--dir", default=".")
     init.add_argument("--pace", choices=lib.PACES, default="solo")
     init.add_argument("--check")
+    init.add_argument("--goal")
     init.add_argument("--finish-line")
     commands = {}
     for name, handler in (("status", cmd_status), ("resume", cmd_resume), ("lock", cmd_lock),
-                          ("unlock", cmd_unlock), ("close", cmd_close), ("park", cmd_park), ("config", cmd_config),
+                          ("unlock", cmd_unlock), ("close", cmd_close), ("log", cmd_log), ("park", cmd_park),
+                          ("config", cmd_config),
                           ("accept", cmd_accept), ("env", cmd_env), ("power", cmd_power)):
         commands[name] = sub.add_parser(name)
         commands[name].add_argument("--plan")
@@ -321,9 +369,11 @@ def main():
     commands["close"].add_argument("--next", required=True)
     commands["close"].add_argument("--context", type=int)
     commands["close"].add_argument("--usage-limit", action="store_true")
+    commands["log"].add_argument("--session", required=True)
+    commands["log"].add_argument("lines", nargs="+")
     commands["park"].add_argument("text")
     commands["config"].add_argument("key")
-    commands["config"].add_argument("value")
+    commands["config"].add_argument("value", nargs="?")
     commands["accept"].add_argument("milestone")
     commands["accept"].add_argument("--what")
     commands["accept"].add_argument("--tag", action="store_true")

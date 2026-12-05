@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-05 (relay 3.1, fixes from the first cold-read trial)
+The skill was run end to end by fresh Claude agents on a test project: a new idea, a plan, slices built in several chats, a report round and a question round. What that trial found:
+- **The session lock was never released** when the title of the chat had changed, and the skill itself tells the chat to change the last part of its title. The next build chat was locked out for up to two hours. Chats are now compared by their date and time. (Present since relay 2.)
+- **Two false alarms:** DIRTY for a skill installed in the project (`.claude/`), and STALE after a commit that only saved the plan folder.
+- **Times typed from memory.** `state.py status`, `board.py` and `state.py close` now print the time line, and `state.py resume` prints the session title, both from the clock.
+- `slices.py start` records the commit the slice starts from (the rollback point, skipped by every test agent when it was a manual step) and shows the decisions that concern the slice. `slices.py finish` refuses a slice started less than a minute ago unless `--minutes` is given: one agent had run `start` after the work.
+- **Decisions reach the builder.** `questions.py --decide ... --note <id>` attaches a decision to a slice; `state.py status` shows the last decisions and the milestone names; general questions are numbered.
+- **Commits.** A `commits` setting, shown in the status. A slice's commit includes `plan/<slug>/`, and the cycle is now state first, commit second. `state.py accept` tags the commit when local commits are agreed.
+- `slices.py add --before <id>` for an order the work itself needs. The crowded-file alarm is raised only when there are several workers.
+- `state.py config <key>` prints a value; `state.py init --goal`; the reports folder exists from the start.
+- Text: the path without a plan, which questions are worth asking, what to do when the user wants the new chat anyway, AMBIGUOUS slices in a report chat, `question` as a report type, `&&` between chained calls.
+
 ## 2026-12-05 (relay 3)
 - **The queue sorts itself.** Every new slice lands in a band (`now`, `bugs`, `planned`, `internal`, `later`) with a reason; `triage.py` explains the order and settles ambiguous slices. A slice the user moved is never touched again.
 - **A finish line.** `--finish-line` and `milestones` in the plan, `state.py accept` to record that the user accepted a milestone (with the exact commit, the user's environment and an optional tag). Nothing below the line starts unless the user asks.

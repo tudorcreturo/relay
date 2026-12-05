@@ -9,8 +9,11 @@ Sources:
   questions.py                     everything new since the last answered round (first time: 24 hours)
   questions.py --hours 6           the last 6 hours, whatever the marker says
   questions.py --ask "text"        save a question that belongs to no slice
-  questions.py --decide "text" [--clear F1 B2] [--clear-general]
+  questions.py --decide "text" [--clear F1 B2] [--clear-general [N ...]] [--note F3]
                                    record an answer in state.json and PLAN.md, drop the answered questions
+                                   (--clear-general alone drops every general question, with numbers
+                                   only those); the slices named by --clear and --note keep the decision,
+                                   and `slices.py start` shows it to whoever builds them
   questions.py --mark              close the round: the next one starts where this collection started
 """
 import argparse
@@ -74,7 +77,7 @@ def collect(plan, hours):
                 if not text:
                     continue
             found[key].append("### %s (%s)\n%s" % (name, when, text))
-    saved = ["- (general) %s" % q for q in state["questions"]]
+    saved = ["- (general %d) %s" % (number, q) for number, q in enumerate(state["questions"], 1)]
     saved += ["- %s: %s" % (i["id"], q) for i in state["queue"] for q in i.get("questions", [])]
     # Remember when this collection started: handoffs that arrive while the user is answering
     # must show up in the next round.
@@ -86,14 +89,21 @@ def collect(plan, hours):
         print("\n\n".join(rows) if rows else "nothing")
 
 
-def decide(plan, text, clear, clear_general):
+def decide(plan, text, clear, clear_general, note):
     when = time.strftime("%m/%d %H:%M")
     entry = "%s %s" % (when, " ".join(text.split()))
     with lib.edit(plan) as state:
         for item_id in clear:
             lib.find_item(state, item_id)["questions"] = []
-        if clear_general:
-            state["questions"] = []
+        for item_id in dict.fromkeys(clear + note):
+            # The decision travels with the slice: a build chat does not read PLAN.md in full.
+            lib.find_item(state, item_id).setdefault("notes", []).append(entry)
+        if clear_general is not None:
+            wrong = [n for n in clear_general if not 1 <= n <= len(state["questions"])]
+            if wrong:
+                lib.die("No general question number %s." % ", ".join(map(str, wrong)))
+            state["questions"] = [q for number, q in enumerate(state["questions"], 1)
+                                  if clear_general and number not in clear_general]
         state["decisions"].append(entry)
         plan_file = plan / "PLAN.md"
         body = plan_file.read_text(encoding="utf-8") if plan_file.exists() else "# Plan\n"
@@ -112,7 +122,8 @@ def main():
     parser.add_argument("--ask")
     parser.add_argument("--decide")
     parser.add_argument("--clear", nargs="+", default=[])
-    parser.add_argument("--clear-general", action="store_true")
+    parser.add_argument("--clear-general", nargs="*", type=int, metavar="N")
+    parser.add_argument("--note", nargs="+", default=[], metavar="ID")
     parser.add_argument("--mark", action="store_true")
     args = parser.parse_args()
     plan = lib.find_plan(args.plan)
@@ -121,7 +132,7 @@ def main():
             state["questions"].append(args.ask)
         print("question saved")
     elif args.decide:
-        decide(plan, args.decide, args.clear, args.clear_general)
+        decide(plan, args.decide, args.clear, args.clear_general, args.note)
     elif args.mark:
         marker = lib.read_json(plan / "questions-mark.json", {})
         if "pending" not in marker:

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Keep state.json small: move what is finished to archive.json (zero tokens, locked, atomic).
 
-Moves done slices (unless they still hold a question), all notes but the last 2, and all
-decisions but the last 5. Durations stay in state.json, so estimates keep their history.
+Moves done and dropped slices (unless they still hold a question), all notes but the last 2,
+and all decisions but the last 5. Durations and acceptances stay in state.json, so estimates
+and the finish line keep their history.
 
   archive.py [--dry-run] [--plan plan/<slug>]
 """
@@ -24,7 +25,7 @@ def main():
         state = lib.load(plan)
         archive = lib.read_json(plan / "archive.json", {})
         # A finished slice with an unanswered question stays, otherwise the question is lost.
-        done = [i for i in state["queue"] if i["status"] == "done" and not i.get("questions")]
+        done = [i for i in state["queue"] if i["status"] in lib.CLOSED and not i.get("questions")]
         state["queue"] = [i for i in state["queue"] if i not in done]
         archive.setdefault("queue", []).extend(done)
         moved["slices"] = len(done)

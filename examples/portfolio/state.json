@@ -1,15 +1,74 @@
 {
- "version": 2,
+ "version": 3,
  "title": "Portfolio site",
  "config": {
   "pace": "solo",
   "max_workers": 1,
   "usage_stop": 80,
   "context_continue": 150000,
-  "check": "sh scripts/check.sh"
+  "context_close": null,
+  "check": "sh scripts/check.sh",
+  "check_fast": null,
+  "env_check": null,
+  "finish_line": "A visitor can see the projects and open any of them full screen, on a phone, on the live site.",
+  "milestones": [
+   "See the projects",
+   "Open the gallery",
+   "Live on the web"
+  ],
+  "handoff_turns": 120,
+  "handoff_context": 250000,
+  "proof_shots": false,
+  "backup_remote": "off",
+  "mirror_dir": null,
+  "clones_dir": null
  },
- "head": "a3f9c21",
+ "head": "a7f0661",
  "queue": [
+  {
+   "id": "U1",
+   "title": "Buy the domain and create the hosting account",
+   "kind": "user",
+   "status": "todo",
+   "model": null,
+   "writes": [],
+   "brief": null,
+   "done_when": null,
+   "needs": [],
+   "attempts": 0,
+   "questions": [],
+   "created": "2026-12-05T13:52:00+02:00",
+   "name": "Your step: the domain",
+   "description": "Only you can buy the domain name and open the hosting account. The site cannot go live without them.",
+   "band": "now",
+   "rank": [
+    6
+   ],
+   "why": "a step only the user can take"
+  },
+  {
+   "id": "R1.1",
+   "title": "On a phone the last card of the grid is cut off",
+   "kind": "bug",
+   "status": "todo",
+   "model": null,
+   "writes": [],
+   "brief": "plan/portfolio/handoffs/reports/R1.md",
+   "done_when": null,
+   "needs": [],
+   "attempts": 0,
+   "questions": [],
+   "created": "2026-12-05T15:20:00+02:00",
+   "name": "Cut-off card on phones",
+   "description": "On a phone every card is fully visible, also the last one in the row.",
+   "milestone": "See the projects",
+   "band": "bugs",
+   "rank": [
+    1,
+    0
+   ],
+   "why": "bug reported by the user"
+  },
   {
    "id": "S1",
    "title": "Page skeleton and project grid",
@@ -25,9 +84,22 @@
    "needs": [],
    "attempts": 1,
    "questions": [],
-   "started": "2026-11-23T17:58:00+02:00",
+   "created": "2026-12-05T13:52:00+02:00",
+   "name": "The project grid",
+   "description": "The home page shows your projects as cards, three per row on a laptop and one per row on a phone.",
+   "milestone": "See the projects",
+   "band": "planned",
+   "rank": [
+    1,
+    0
+   ],
+   "why": "feature for \"See the projects\"",
+   "started": "2026-12-05T13:58:00+02:00",
    "evidence": "grid seen at 375, 768 and 1280 px",
-   "minutes": 44
+   "minutes": 44,
+   "finished": "2026-12-05T14:42:00+02:00",
+   "head": "a7f0661",
+   "shot": "handoffs/S1/grid-375.png"
   },
   {
    "id": "S2",
@@ -45,9 +117,19 @@
    ],
    "attempts": 1,
    "questions": [
-    "Should the filter remember the last category? Chose: no."
+    "See the projects: should the filter remember the last category? Chose: no."
    ],
-   "started": "2026-11-23T18:51:00+02:00"
+   "created": "2026-12-05T13:52:00+02:00",
+   "name": "Filter by category",
+   "description": "Buttons above the grid: click Web, Print or Photo and only those projects stay visible.",
+   "milestone": "See the projects",
+   "band": "planned",
+   "rank": [
+    1,
+    0
+   ],
+   "why": "feature for \"See the projects\"",
+   "started": "2026-12-05T15:31:00+02:00"
   },
   {
    "id": "S3",
@@ -64,7 +146,17 @@
     "S1"
    ],
    "attempts": 0,
-   "questions": []
+   "questions": [],
+   "created": "2026-12-05T13:52:00+02:00",
+   "name": "Full-screen gallery",
+   "description": "Click a project and its photos open full screen. Arrow keys move between photos, Esc closes.",
+   "milestone": "Open the gallery",
+   "band": "planned",
+   "rank": [
+    1,
+    1
+   ],
+   "why": "feature for \"Open the gallery\""
   },
   {
    "id": "S4",
@@ -83,7 +175,17 @@
     "S3"
    ],
    "attempts": 0,
-   "questions": []
+   "questions": [],
+   "created": "2026-12-05T13:52:00+02:00",
+   "name": "Your real projects",
+   "description": "The placeholder cards are replaced by your own texts and photos, and pages load fast on mobile data.",
+   "milestone": "Live on the web",
+   "band": "planned",
+   "rank": [
+    1,
+    2
+   ],
+   "why": "feature for \"Live on the web\""
   },
   {
    "id": "S5",
@@ -98,27 +200,94 @@
     "S4"
    ],
    "attempts": 0,
-   "questions": []
+   "questions": [],
+   "created": "2026-12-05T13:52:00+02:00",
+   "name": "The site goes live",
+   "description": "The site is published at your address. This happens only when you ask for it.",
+   "milestone": "Live on the web",
+   "band": "planned",
+   "rank": [
+    1,
+    2
+   ],
+   "why": "feature for \"Live on the web\""
+  },
+  {
+   "id": "T1",
+   "title": "Check that every image has alt text",
+   "kind": "test",
+   "status": "todo",
+   "model": null,
+   "writes": [],
+   "brief": null,
+   "done_when": null,
+   "needs": [],
+   "attempts": 0,
+   "questions": [],
+   "created": "2026-12-05T13:52:00+02:00",
+   "name": "Alt text check",
+   "description": "An automatic check that every picture has a description for screen readers.",
+   "batch": "accessibility",
+   "band": "internal",
+   "rank": [
+    1,
+    0
+   ],
+   "why": "internal: accessibility"
+  },
+  {
+   "id": "F1",
+   "title": "Animate the card hover",
+   "kind": "feature",
+   "status": "todo",
+   "model": null,
+   "writes": [],
+   "brief": null,
+   "done_when": null,
+   "needs": [],
+   "attempts": 0,
+   "questions": [],
+   "created": "2026-12-05T13:52:00+02:00",
+   "name": "Card animation",
+   "description": "Cards lift slightly when the mouse is over them.",
+   "tags": [
+    "later"
+   ],
+   "band": "later",
+   "rank": [
+    1
+   ],
+   "why": "can wait until the finish line"
   }
  ],
  "durations": [
   {
    "id": "S1",
    "model": "sonnet",
-   "minutes": 44
+   "minutes": 44,
+   "check": null
   }
  ],
  "decisions": [],
  "questions": [],
  "notes": [],
  "parking": [
-  "animate the card hover (after S4)"
+  "a contact form (after launch)"
+ ],
+ "acceptances": [
+  {
+   "milestone": "See the projects",
+   "at": "2026-12-05T15:05:00+02:00",
+   "what": "saw all six cards on my laptop",
+   "head": "a7f0661",
+   "env": "commit a7f0661"
+  }
  ],
  "resume": {
   "mode": "continue_here",
-  "session": "relay 11/23 18:51 S2",
-  "at": "2026-11-23T18:52:00+02:00",
+  "session": "relay 12/05 15:31 S2",
+  "at": "2026-12-05T15:38:00+02:00",
   "context_tokens": 90000,
-  "next_step": "wire data-category on cards to js/filter.js, then check at 375 px"
+  "next_step": "wire data-category on the cards to js/filter.js, then check at 375 px"
  }
 }

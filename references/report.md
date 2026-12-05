@@ -8,31 +8,36 @@ The user says what they saw, once, in their own words. This chat writes it down 
 
 1. Title: `report MM/DD HH:MM`.
 2. If the user typed nothing after `report`, ask one thing: "Tell me what you saw."
-3. Note the version they tested: `git rev-parse --short HEAD`.
+3. Note what they tested, in one line: `python3 R/scripts/state.py env`. It prints the last commit and, if the plan has an `env_check`, what the user actually runs (the installed build, their data). The product the user tested can be older than the last commit, and a bug can come from their own files, which the code does not show.
 
 ## The round
 
 A new file, `plan/<slug>/handoffs/reports/R<n>.md` (`<n>` = highest existing plus 1):
 
 1. **"What the user said"**, word for word, with their numbering. No summarizing, no polishing.
-2. Screenshots copied next to it as `R<n>-<k>.png` and linked.
-3. The points, one per line, id `R<n>.<k>`, typed:
+2. **"Environment"**: the line from step 3 above, as it is.
+3. Screenshots copied next to it as `R<n>-<k>.png` and linked.
+4. The points, one per line, id `R<n>.<k>`, typed:
    - `bug`: something that worked or should work. Steps, what they saw, what they expected, as far as their words show it.
    - `feature`: something to add or change.
    - `idea`: worth remembering, no work now.
-4. If a bug misses its steps, ask once, all gaps in one numbered message. If the user does not know, write "unspecified"; the helper will reproduce it.
-5. Do not decide how to solve it. If a point needs a product choice, save it: `python3 R/scripts/questions.py --ask "R<n>.<k>: ..."`.
+5. If a bug misses its steps, ask once, all gaps in one numbered message. If the user does not know, write "unspecified"; the helper will reproduce it.
+6. Do not decide how to solve it. If a point needs a product choice, save it: `python3 R/scripts/questions.py --ask "R<n>.<k>: ..."`.
 
 ## Queue
 
 For each `bug` and `feature` (ideas stay in the file):
 
 ```
-python3 R/scripts/slices.py add "<plain title>" --id R<n>.<k> --kind bug|feature --brief <path of R<n>.md>
+python3 R/scripts/slices.py add "<plain title>" --id R<n>.<k> --kind bug|feature --brief <path of R<n>.md> \
+    --name "<at most 60 characters>" --description "<at most 400 characters>" [--milestone "<milestone>"]
 ```
 
-Bugs go ahead of waiting features on their own. Do not set `--writes`: the build chat fills it when it prepares the slice.
+- The name and the description are for someone who does not read code: what they will see in the product when it is done, in everyday words. Write them from what the user said, without reading code.
+- For a bug where the user lost work, add `--tags loss`. For a bug that must be reproduced before anything else, `--tags repro`.
+- The script puts each point in its band and answers where. Tell the user, one line per point. Do not move anything yourself: the order is the script's and the user's.
+- Do not set `--writes`: the build chat fills it when it prepares the slice.
 
 ## Close
 
-List the points with id and type, one line each, then: "They are queued; the next /relay cycle picks them up. You can archive this chat."
+List the points with id, type and band, one line each, then: "They are queued; the next /relay cycle picks them up. You can archive this chat." Every message carries the local time (`date "+%H:%M"`).

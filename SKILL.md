@@ -1,6 +1,6 @@
 ---
 name: relay
-description: Plan and resume software projects that span many Claude Code sessions (a website, an app) without wasting context or usage limits. Slices run one at a time or with parallel helpers, state lives on disk, small Python scripts keep it and sort the queue. Use when the user types /relay (with or without an idea), /relay questions, /relay report, or asks to "continue the project", "pick up where we left off", "plan this across sessions", "what do you need me to decide", or "close the session".
+description: Plan and resume software projects that span many Claude Code sessions (a website, an app) without wasting context or usage limits. Slices run one at a time or with parallel helpers, state lives on disk, small Python scripts keep it and sort the queue. With the baton on, build chats hand over to each other while the user is away. Use when the user types /relay (with or without an idea), /relay questions, /relay report, or asks to "continue the project", "pick up where we left off", "plan this across sessions", "what do you need me to decide", "close the session", "keep going without me", or "where is the build chat".
 ---
 
 # /relay: multi-session projects in small slices
@@ -30,7 +30,8 @@ Goal: every session starts small, delivers verified slices, and closes cleanly. 
 | `python3 R/scripts/questions.py` | collect open questions, record answers |
 | `python3 R/scripts/board.py` | regenerate `STATE.md`, list alarms and housekeeping |
 | `python3 R/scripts/archive.py` | keep `state.json` small |
-| `python3 R/scripts/usage.py` | what the helpers consumed, measured from the transcripts |
+| `python3 R/scripts/usage.py` | what the helpers consumed, measured from the transcripts; `--days N`: tokens per day, in millions |
+| `python3 R/scripts/baton.py` | `start`, `stop`, `tick`, `take`, `sign`, `pulse`, `pass`, `status`: build chats that hand over by themselves |
 | `python3 R/scripts/flow.py` | results: time from reported to done, bugs that come back |
 | `python3 R/scripts/backup.py` | a second copy: push to a private remote, mirror the plan folder |
 | `python3 R/scripts/verify_patch.py` | verify a helper's patch on clean clones |
@@ -45,6 +46,9 @@ Goal: every session starts small, delivers verified slices, and closes cleanly. 
 | `/relay report <what they saw>` | read `R/references/report.md` and follow it; no building |
 | `/relay <idea>` with no plan for it | A. New idea |
 | `/relay`, or "continue the project" | B. Resume |
+| `/relay scheduled shift` (typed by the watchdog task) | read `R/references/baton.md`, then B. Resume as a shift |
+| "keep going without me", "hand over by yourselves" | read `R/references/baton.md` and follow "Turning it on" |
+| "where is the build chat?", "what is it doing?" | `baton.py status`: give the user the link it prints; no building |
 | "close the session" | C. Close |
 
 Words typed after `/relay` on a resume ("no new helpers", "only the report") take priority over these rules for that session.
@@ -53,6 +57,8 @@ Words typed after `/relay` on a resume ("no new helpers", "only the report") tak
 
 - `solo` (default, for 5-hour or small usage limits): this chat does the work, one slice at a time, plus at most one cheaper reviewer. Hard stop at `usage_stop` (80%).
 - `parallel` (for large limits, only if the user chose it): up to `max_workers` helpers on different files. This chat only picks, verifies and commits. Read `R/references/parallel.md` before starting the first helper.
+
+**The baton** is off until the user asks for unattended work. When `state.py status` prints `baton: on`, read `R/references/baton.md` before step B.2: the chat takes the baton in place of the lock, waits for nothing from the user, and ends with `baton.py pass`.
 
 ## Session title
 
@@ -92,7 +98,7 @@ A plan made before relay 3: run `triage.py` once (it gives every slice its band)
 ## B. Resume
 
 1. `state.py resume`. Exit code 10: tell the user to go back to that chat (its history is still cached) and stop. If they say that chat is gone, or they want this one, go on from step 2.
-2. Set the session title, then `state.py lock --owner "<title>"`. If another session holds the lock (the command fails with "Locked by ..."), tell the user and stop; add `--force` only on their word. A lock older than 2 hours counts as abandoned. Run `lock` again at every cycle, with your current title, so it does not expire.
+2. Set the session title, then `state.py lock --owner "<title>"`. If another session holds the lock (the command fails with "Locked by ..."), tell the user and stop; add `--force` only on their word. A lock older than 2 hours counts as abandoned. Run `lock` again at every cycle, with your current title, so it does not expire. With the baton on, `baton.py take --title "<title>"` replaces all of this: `BUSY` means another shift is alive, so give the user its title and stop.
 3. Read only the output of `state.py status`, the last 2 entries of `LOG.md` and `git log --oneline -5`. Nothing else in full.
 4. If status says `STALE` or `DIRTY`, work happened outside relay: say so in one line and fix the state before starting a slice.
 5. Startup check: run the check command (or load the site locally). If it fails, fixing it is the first slice.
@@ -127,7 +133,7 @@ Close when: the queue above the line is empty, the user says so, solo pace reach
 2. `state.py log --session "<title>" "<line>" "<line>" ...` adds an entry on top of `LOG.md`, dated from the clock. Three to five lines: slices, `est` and `real` minutes, usage % at start and end if available, decisions you took alone with their time.
 3. `state.py close --session "<title>" --next "<one sentence>" --context <tokens in context> [--usage-limit]`. It writes the resume note, releases the lock and prints how to continue. Take the context from a measurement: `usage.py "<MM/DD HH:MM of your title>"` prints it as "now" in its first line. If it finds no chat, leave `--context` out: the script then picks a new chat, the safe choice. Under `context_continue` tokens it picks "continue here", which is cheaper for the next 50 minutes.
 4. If local commits are agreed, commit `plan/<slug>/` once more: the log entry and the resume note.
-5. The last line of your message is exactly that choice ("Continue in this chat" or "Open a new chat and type /relay"), so the user has nothing to decide. If it reports open questions, put that line just before it.
+5. The last line of your message is exactly that choice ("Continue in this chat" or "Open a new chat and type /relay"), so the user has nothing to decide. If it reports open questions, put that line just before it. With the baton on, run `baton.py pass --reason "..."` after the commit: its verdict decides the last line (`R/references/baton.md`).
 
 ## Rules
 

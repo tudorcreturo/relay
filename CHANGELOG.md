@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-10 (relay 4: the baton)
+On the original project, one day had 9 hours out of 24 with nothing running: every build chat ended with "open a new chat and type /relay" and waited for the user. One chat died in silence and nobody noticed for 3 hours and 26 minutes.
+- **The baton.** `baton.py`: build chats (shifts) hand over to each other through a file, and a scheduled task (the watchdog, every 30 minutes) starts the next one. A shift's life is read from its transcript, its helpers' transcripts and the heavy commands still running. A shift that is silent for 25 minutes is replaced. Off until the user asks for it (`baton.py start`). Rules and the text of the scheduled task: `references/baton.md`.
+- **Guards.** The baton stops by itself, and tells the user once: two long shifts in a row that finished no slice, three in a row that died at startup, more than 16 shifts in a day, an empty queue above the line. On battery it waits.
+- **Seeing the shifts.** A shift started by the scheduled task is missing from the app's usual list of sessions and from the phone. `baton.py status` shows who holds the baton and the last shifts, each with the link that opens it in the Claude desktop app and with whether it shows on the phone.
+- **Tokens per day.** `usage.py --days N`: millions of tokens per day, counted from the transcripts: all tokens, tokens weighted by API price ratios, and the project's part. Finished days are kept in `plan/<slug>/usage-days.json`, because transcripts get deleted.
+- With the baton on, `state.py close` always picks a new chat and leaves the last line to `baton.py pass`; `state.py status` shows `baton: on`; the baton keeps the session lock.
+- A page in Romanian for people who do not write code: `docs/pe-scurt.md`.
+- 80 tests on Python 3.9 and 3.14. The new code was broken on purpose in 39 places and every break was caught. Not yet run by fresh agents in a cold-read trial.
+- Upgrade: nothing to run.
+
 ## 2026-12-05 (relay 3.1, fixes from the first cold-read trial)
 The skill was run end to end by fresh Claude agents on a test project: a new idea, a plan, slices built in several chats, a report round and a question round. What that trial found:
 - **The session lock was never released** when the title of the chat had changed, and the skill itself tells the chat to change the last part of its title. The next build chat was locked out for up to two hours. Chats are now compared by their date and time. (Present since relay 2.)

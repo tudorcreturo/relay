@@ -31,6 +31,18 @@ For every helper of a build chat (its subagents, and the sessions started in clo
   usage.py --slice F3             only the helpers of that slice, from the last 3 days
   usage.py --slice F3 --short     one line for the helper itself: where it stands against the threshold
   usage.py --until "2026-12-04 22:20"   ignore what was written later (repeat an old measurement)
+  usage.py --days 14              tokens per day, in millions, for the last 14 days (today included)
+  usage.py --days 14 --recount    count the kept days again, from the transcripts that still exist
+
+Tokens per day (--days): a usage limit is a percentage of a plan, so it cannot be compared between plans
+or told to someone else. Millions of tokens can. Every answer of the model found in the transcripts is
+counted once, on the local day it was given:
+  all        every token that went through the model: input, cache writes, cache reads, output
+  weighted   input + 1.25 x written for 5 minutes + 2 x written for 1 hour + 0.1 x read from cache
+             + 5 x output: the ratios between API prices, as a relative measure of effort, not a bill
+  project    the part of "all" spent by this project (its chats, their subagents, its helper clones)
+It is an estimate: cloud sessions, the chat app and other computers are missing, and a deleted transcript
+cannot be counted. That is why finished days are kept in plan/<slug>/usage-days.json and not counted again.
 
 A build chat is a session opened in the project whose title starts with "relay MM/DD".
 A helper belongs to a slice when the slice id is a word in its description or title, or is
@@ -355,6 +367,137 @@ def chat_with_helpers(scope, jsonl, until):
     return chat, sorted(helpers, key=lambda m: m["first"] or "")
 
 
+# ---------- tokens per day ----------
+
+KINDS = ("input", "written_5m", "written_1h", "read", "generated")
+WEIGHTS = {"input": 1.0, "written_5m": 1.25, "written_1h": 2.0, "read": 0.1, "generated": 5.0}
+
+
+def answers(path):
+    """One transcript -> {message id: (time, input, written for 5 minutes, written for 1 hour, read, generated)}.
+
+    An answer is written on several rows (one per block), all with the same message id: the last one stays."""
+    found = {}
+    try:
+        handle = open(path, "rb")
+    except OSError:
+        return found
+    with handle:
+        for row in handle:
+            if b'"usage"' not in row or b'"assistant"' not in row:
+                continue
+            try:
+                entry = json.loads(row)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict) or entry.get("type") != "assistant":
+                continue
+            message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+            usage = message.get("usage")
+            if not isinstance(usage, dict) or not message.get("id"):
+                continue
+            try:
+                at = moment(entry.get("timestamp") or "")
+            except ValueError:
+                continue
+            written = usage.get("cache_creation_input_tokens") or 0
+            lifetimes = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
+            hour = lifetimes.get("ephemeral_1h_input_tokens") or 0
+            five = lifetimes.get("ephemeral_5m_input_tokens") or 0
+            if hour + five != written:          # no split by lifetime: count it all as written for 5 minutes
+                five, hour = written, 0
+            found[message["id"]] = (at, usage.get("input_tokens") or 0, five, hour,
+                                    usage.get("cache_read_input_tokens") or 0, usage.get("output_tokens") or 0)
+    return found
+
+
+def empty_day():
+    return {"all": dict.fromkeys(KINDS, 0), "project": dict.fromkeys(KINDS, 0), "answers": 0}
+
+
+def tokens_by_day(scope, since, until=None):
+    """{day: {"all": {kind: tokens}, "project": {kind: tokens}, "answers": n}} from the local day `since` on."""
+    start = datetime.datetime.combine(since, datetime.time()).astimezone()
+    paths = []
+    for pattern, sub in (("*/*.jsonl", False), ("*/*/subagents/*.jsonl", True)):
+        for path in scope.projects.glob(pattern):
+            try:
+                if path.stat().st_mtime >= start.timestamp():
+                    paths.append((sub, str(path)))
+            except OSError:
+                pass
+    days, seen = {}, set()
+    for sub, path in sorted(paths):             # a session before its subagents: an answer is counted once
+        folder = Path(path).parents[2].name if sub else Path(path).parent.name
+        mine = scope.mine(folder)
+        for key, (at, *numbers) in answers(path).items():
+            if key in seen or at < start or (until and at > until):
+                continue
+            seen.add(key)
+            day = days.setdefault(at.astimezone().date().isoformat(), empty_day())
+            day["answers"] += 1
+            for where in ("all", "project") if mine else ("all",):
+                for kind, value in zip(KINDS, numbers):
+                    day[where][kind] += value
+    return days
+
+
+def every(numbers):
+    return sum(numbers.get(kind) or 0 for kind in KINDS)
+
+
+def weighted(numbers):
+    return sum(WEIGHTS[kind] * (numbers.get(kind) or 0) for kind in KINDS)
+
+
+def show_days(scope, args, until):
+    if args.days < 1:
+        sys.exit("--days takes a number of days, at least 1")
+    today = datetime.date.today()
+    wanted = [(today - datetime.timedelta(days=back)).isoformat() for back in range(args.days - 1, -1, -1)]
+    kept_path = scope.plan / "usage-days.json" if scope.plan else None
+    kept = lib.read_json(kept_path, {}).get("days", {}) if kept_path else {}
+    running = today.isoformat()                 # today is still running: it is counted again every time
+    days = {} if args.recount else {day: kept[day] for day in wanted if day in kept and day != running}
+    missing = [day for day in wanted if day not in days]
+    if missing:
+        counted = tokens_by_day(scope, datetime.date.fromisoformat(missing[0]), until)
+        for day in missing:
+            fresh = counted.get(day)
+            if fresh and fresh["answers"]:
+                days[day] = fresh
+            elif day != running and day in kept:
+                days[day] = kept[day]           # its transcripts are gone: the numbers it had stay
+            else:
+                days[day] = empty_day()
+        if kept_path and not until:
+            kept.update({day: days[day] for day in missing if day != running})
+            lib.write_json(kept_path, {"written": lib.stamp(), "days": dict(sorted(kept.items()))})
+    million = lambda value: "%.1f" % (value / 1e6)
+    form = "  %-11s %9s %9s %9s %8s"
+    print("Tokens per day, in millions, estimated from the Claude Code transcripts on this computer:")
+    print(form % ("day", "all", "weighted", "project", "answers"))
+    full = []
+    for day in wanted:
+        numbers = days[day]
+        if not numbers["answers"]:
+            print(form % (day, "-", "-", "-", 0))
+            continue
+        mark = "*" if day == today.isoformat() else ""
+        print(form % (day + mark, million(every(numbers["all"])), million(weighted(numbers["all"])),
+                      million(every(numbers["project"])), numbers["answers"]))
+        if not mark:
+            full.append(numbers)
+    if full:
+        print(form % ("median", million(statistics.median(every(n["all"]) for n in full)),
+                      million(statistics.median(weighted(n["all"]) for n in full)),
+                      million(statistics.median(every(n["project"]) for n in full)), ""))
+        print(form % ("total", million(sum(every(n["all"]) for n in full)), million(sum(weighted(n["all"]) for n in full)),
+                      million(sum(every(n["project"]) for n in full)), sum(n["answers"] for n in full)))
+    print("all: every token that went through the model. weighted: by API price ratios (cache read 0.1, cache "
+          "write 1.25 or 2, output 5). project: this project and its helpers. * today, still running.")
+
+
 def show_slice(scope, args, until):
     since = time.time() - SLICE_DAYS * 86400
     helpers = []
@@ -390,8 +533,10 @@ def make_scope(args):
         root = Path(lib.git(here, "rev-parse", "--show-toplevel") or here)
     clones = args.clones or config.get("clones_dir") or root.parent / (root.name + "-agents")
     projects = args.projects_dir or Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser() / "projects"
-    return Scope(Path(projects).expanduser(), root, Path(clones).expanduser().resolve(), config["handoff_turns"],
-                 config["handoff_context"])
+    scope = Scope(Path(projects).expanduser(), root, Path(clones).expanduser().resolve(), config["handoff_turns"],
+                  config["handoff_context"])
+    scope.plan = plan           # None without a plan: then the days are counted every time and not kept
+    return scope
 
 
 def main():
@@ -402,6 +547,8 @@ def main():
     parser.add_argument("--slice", metavar="ID", help="only the helpers of that slice, last %d days" % SLICE_DAYS)
     parser.add_argument("--short", action="store_true", help="with --slice: one line, the newest helper")
     parser.add_argument("--until", metavar='"YYYY-MM-DD HH:MM[:SS]"', help="ignore what was written after that local time")
+    parser.add_argument("--days", type=int, metavar="N", help="tokens per day, in millions, for the last N days")
+    parser.add_argument("--recount", action="store_true", help="with --days: count the kept days again")
     parser.add_argument("--plan")
     parser.add_argument("--root", help="the project folder (default: the one that holds the plan)")
     parser.add_argument("--clones", help="the folder that holds the helper clones (default: ../<project>-agents)")
@@ -423,6 +570,8 @@ def main():
     scope = make_scope(args)
     if not scope.projects.is_dir():
         sys.exit("No transcripts in %s (pass --projects-dir)." % scope.projects)
+    if args.days is not None:
+        return show_days(scope, args, until)
     if args.slice:
         return show_slice(scope, args, until)
 

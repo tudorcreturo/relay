@@ -49,7 +49,8 @@ relay was built from practice: something went wrong, a rule was added. Later it 
 | Delivery | commits one at a time, by the build chat; a visible feature is installed in the same cycle; a proof picture; a "what's new" line written by the helper while it still has the feature in mind |
 | Maintenance | bugs enter the `bugs` band; shortcuts left in the code enter the queue; a mistake that repeats becomes an automatic check; `board.py` watches the health of the queue |
 | Configuration | the plan folder in git; `RULES.md` travels with every clone; `backup.py` |
-| Measurement | `usage.py` (what helpers cost), `flow.py` (results), `board.py` (what is stuck, what comes in and goes out per day) |
+| Measurement | `usage.py` (what helpers cost, tokens per day in millions), `flow.py` (results), `board.py` (what is stuck, what comes in and goes out per day) |
+| Operations | the baton (`baton.py`): build chats that hand over by themselves, a watchdog that replaces a chat that died, guards that stop a run that goes wrong, and one command that shows who works now |
 | Decisions and knowledge | dated decisions in `PLAN.md`; one entry per session in `LOG.md` |
 
 Seen from above, relay combines four classic models:
@@ -123,6 +124,10 @@ If you come from a team that uses Scrum, Kanban or DevOps, you already know most
 | Probes against a reference | test oracle, reference implementation |
 | The "why" next to each rule | decision records for the process |
 | `usage.py`, `flow.py` | process telemetry, delivery metrics |
+| A shift, passing the baton | shift handover, as in operations teams |
+| The watchdog, the pulse | watchdog timer, heartbeat, health check |
+| The guards of the baton | circuit breaker: stop automatically when something keeps failing |
+| `baton.py status`, the link to each shift | observability: you can see what runs without asking |
 | `state.py accept --tag` | release tagging, the baseline for a regression search |
 
 ## Roles
@@ -144,6 +149,7 @@ If you come from a team that uses Scrum, Kanban or DevOps, you already know most
 - **The model chosen per slice.**
 - **Verifying the verification.** A helper's green tests are not enough on their own: on the original project a suite passed 602 of 602 with mutated code still alive. Hence the mutations and the patch identity check.
 - **Three chats for three concerns** (building, deciding, reporting), so the context of each stays small.
+- **Work that continues with nobody there.** A build chat ends when its context is full, and the next one starts by itself. The user's part shrinks to one visit a day: decisions and acceptance.
 - **The declared shortcut.** A shortcut left in the code is written in the handoff, because the next helper copies whatever it finds.
 
 ## The gaps the comparison found, and what closes them

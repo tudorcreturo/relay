@@ -257,6 +257,15 @@ def eta_line(state):
                                         "" if measured else " (a guess: fewer than 3 slices measured)")
 
 
+def baton_on(plan):
+    """True when the user turned the baton on for this plan (baton.py): build chats hand over by themselves."""
+    try:
+        with open(plan / "baton.json", encoding="utf-8") as f:
+            return bool(json.load(f).get("on"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def open_questions(state):
     return len(state["questions"]) + sum(len(i.get("questions", [])) for i in state["queue"])
 

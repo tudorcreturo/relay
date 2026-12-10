@@ -44,7 +44,7 @@ PLAN_TEMPLATE = """# {title}
 - Local commits: not agreed yet. Nothing is published without an explicit request in that round.
 """
 RULES_FALLBACK = "# Rules for helpers\n\nWork only in your clone. Decide, write it down, hand off on disk.\n"
-IGNORED = ".active\n*.lock\n*.tmp\n.backup-last.json\n.backup.log\n"
+IGNORED = ".active\n*.lock\n*.tmp\n.backup-last.json\n.backup.log\nbaton.json\n"
 LISTS = ("milestones",)
 FLAGS = ("proof_shots", "commits")
 
@@ -161,6 +161,8 @@ def cmd_status(args, plan):
     info = lock_info(plan)
     if info and info[1] < lib.LOCK_TTL:
         print("lock: held by '%s', %d min ago" % (info[0], info[1] / 60))
+    if lib.baton_on(plan):
+        print("baton: on, build chats hand over by themselves (baton.py status shows the shifts)")
     print(lib.eta_line(state))
 
 
@@ -211,9 +213,10 @@ def cmd_unlock(args, plan):
 
 
 def cmd_close(args, plan):
+    baton = lib.baton_on(plan)      # with the baton on, the next shift is always a new chat, started by the watchdog
     with lib.edit(plan) as state:
         limit = state["config"]["context_continue"]
-        keep = not args.usage_limit and args.context is not None and args.context < limit
+        keep = not baton and not args.usage_limit and args.context is not None and args.context < limit
         mode = "continue_here" if keep else "new_chat"
         state["resume"] = {"mode": mode, "session": args.session, "at": lib.stamp(),
                            "context_tokens": args.context, "next_step": args.next}
@@ -224,7 +227,10 @@ def cmd_close(args, plan):
         print("The lock stays: it belongs to another chat ('%s')." % lock_info(plan)[0])
     if lib.open_questions(state):
         print("Open questions: %d. Answer them with /relay questions, in another chat." % lib.open_questions(state))
-    print("Continue in this chat." if keep else "Open a new chat and type /relay.")
+    if baton:
+        print('The baton is on: now run `baton.py pass --reason "<why you close>"`. Its verdict is your last line.')
+    else:
+        print("Continue in this chat." if keep else "Open a new chat and type /relay.")
 
 
 def cmd_log(args, plan):

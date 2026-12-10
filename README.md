@@ -4,6 +4,10 @@ A Claude Code skill for building software across many sessions and many days, wi
 
 Each session delivers small, verified slices of the project and passes the baton to the next session through files on disk. Like a relay race: no single runner goes the whole distance, and the baton never drops.
 
+From relay 4, the sessions can pass the baton by themselves while you are away. You come back once a day, answer the open questions and try what was built.
+
+Pe scurt, în română: [docs/pe-scurt.md](docs/pe-scurt.md).
+
 **Keywords:** Claude Code skill, agent skills, multi-session development, context management, usage limits, parallel agents, handoff, backlog triage, mutation testing, long-running projects, SDLC with AI agents.
 
 ## Who this is for
@@ -30,6 +34,9 @@ Each session delivers small, verified slices of the project and passes the baton
 | clone | A private copy of the project, where a helper works without disturbing the others. |
 | check command | One command that builds the project and runs its tests. |
 | milestone | Something you must be able to do with the product. The finish line is made of milestones. |
+| shift | One build chat that holds the baton: it takes the work, builds, checks, saves, and passes it on. |
+| baton | The right to work on the plan, kept in a file. With the baton on, the next chat takes it without you. |
+| watchdog | A scheduled task that looks every 30 minutes: is the shift alive? If it closed or died, it starts the next one. |
 
 ## Start in five minutes
 
@@ -63,6 +70,8 @@ Requirements: Claude Code, Git, Python 3.9 or newer (standard library only), mac
 | `/relay questions` | another chat | your decisions: the open questions and provisional choices, numbered, answered in a minute |
 | `/relay report` + what you saw | another chat | your bugs and wishes, written down word for word and queued |
 | "close the session" | build chat | verify, save, write the resume note, tell you how to continue |
+| "keep going without me" | build chat | turns the baton on: the chats hand over by themselves until the queue is empty or you say stop |
+| "where is the build chat?" | any chat | who works now, since when, and the link that opens that chat |
 
 Questions and reports live in their own chats so the build chat stays small.
 
@@ -130,7 +139,8 @@ They do the bookkeeping that would otherwise cost tokens on every session, and t
 | `questions.py` | collects questions and provisional decisions from handoffs, records your answers in `PLAN.md` | questions buried in reports; product talk inflating the build chat |
 | `board.py` | regenerates `STATE.md` and lists alarms: redone, stalled, no evidence, a file that many ready slices wait for, no proof picture, no backup | not noticing that something keeps failing |
 | `archive.py` | moves finished work out of `state.json` | a state file that grows until startup is expensive |
-| `usage.py` | measures, from Claude Code's own transcripts, what each helper consumed: minutes, turns, largest context, cold-cache turns | helpers that quietly pass 250,000 tokens; estimates built on hope |
+| `usage.py` | measures, from Claude Code's own transcripts, what each helper consumed: minutes, turns, largest context, cold-cache turns; with `--days`, the tokens of each day, in millions | helpers that quietly pass 250,000 tokens; estimates built on hope; usage that can only be told as a percentage of a plan |
+| `baton.py` | lets build chats hand over by themselves: who holds the baton, whether that chat is alive, when the next one may start; `status` gives the link that opens each shift | hours with nothing running because a chat waited for you; a chat that died and nobody noticed; shifts you cannot find |
 | `flow.py` | measures results: time from "reported" to "done", and how many bugs come back after each round of deliveries | going faster while the product gets worse |
 | `backup.py` | pushes to a private remote (never forced, with a search for secrets first) and mirrors the plan folder without deleting | two weeks of work in a single copy |
 | `verify_patch.py` | checks on clean clones that a helper's patch equals its tree, applies on today's HEAD, and passes your check command | forgotten files; patches that break after others landed |
@@ -156,6 +166,34 @@ python3 ~/.claude/skills/relay/scripts/triage.py --explain
 
 Start a parallel plan with `state.py init <name> --pace parallel`, or ask Claude to switch. The rules for the build chat are in [`references/parallel.md`](references/parallel.md), the rules for helpers in [`references/helper-rules.md`](references/helper-rules.md).
 
+## While you are away: the baton
+
+Without the baton, every build chat ends with "open a new chat and type /relay", and then waits for you. On the project relay came from, that waiting was 9 hours out of 24 in one day. With the baton, the chats hand over by themselves:
+
+1. A **shift** is one build chat. It takes the baton, starts helpers, verifies, saves, and passes the baton when its context is full.
+2. A **watchdog** looks every 30 minutes. It is a scheduled task in the Claude desktop app that runs one command. If the shift is alive, it leaves. If the shift closed or died, the same run becomes the next shift.
+3. Whether a shift is alive is read from files: when the chat last wrote, when its helpers last wrote, whether a build or a test run is still going. A shift that is silent for 25 minutes is replaced.
+4. You come once a day: `/relay questions` for the decisions that piled up, and a try of what was built.
+
+Turn it on by saying "keep going without me" in the build chat. Claude runs `baton.py start` and gives you the text of the scheduled task to create. Stop it any time:
+
+```bash
+python3 ~/.claude/skills/relay/scripts/baton.py stop --reason "holiday"
+```
+
+It also stops by itself, and tells you once: two long shifts in a row that finished nothing, three shifts in a row that died at startup, more than 16 shifts in a day, an empty queue, a computer on battery.
+
+**Finding the chat that works for you.** A shift started by the watchdog is not in the usual list of sessions:
+
+| Where you look | What you see |
+|---|---|
+| `baton.py status`, or ask any chat "where is the build chat?" | who holds the baton, since when, the last shifts, and a link that opens each one in the desktop app |
+| The desktop app, Scheduled, the task's page | every run by its hour: the shifts, mixed with the one-line ticks |
+| The desktop app's sidebar | the shifts by title, once you show the Scheduled section (Group and sort, Show) |
+| The phone | only a shift with Remote Control turned on. The app does that by itself for chats you start, and leaves out the runs of a scheduled task. Turn it on in the session (Environment, Remote Control) |
+
+The rules for the shifts and the text of the scheduled task are in [`references/baton.md`](references/baton.md).
+
 ## How relay maps to a classic software process
 
 | Phase | In relay |
@@ -169,7 +207,8 @@ Start a parallel plan with `state.py init <name> --pace parallel`, or ask Claude
 | Delivery | commit one at a time, install in the same cycle, a proof picture |
 | Maintenance | bugs go to the `bugs` band; a mistake that repeats becomes an automatic check |
 | Configuration | the plan in git, a backup remote, a mirror of the handoffs |
-| Measurement | `usage.py` (cost), `flow.py` (results), `board.py` (what is stuck) |
+| Measurement | `usage.py` (cost, tokens per day), `flow.py` (results), `board.py` (what is stuck) |
+| Operations | the baton: shifts that hand over by themselves, a watchdog, guards that stop a run that goes wrong |
 
 The full page, with a dictionary from relay's words to the industry's words, is in [`docs/sdlc.md`](docs/sdlc.md).
 
@@ -195,6 +234,11 @@ This came out of building a native macOS CAD app with Claude Code (Swift, Metal,
 | A decision that was a file move outside the repository, so no helper could take it | It waited 5 days | Work that is not code is done by the build chat, in the cycle it sees it |
 | Working on battery | 2 interruptions, 3 partial handoffs, one full check lost | On battery, only preparation starts |
 | Code, handoffs and process tools in a single copy, on one laptop | Written down as a risk, then left open for 8 days | `backup.py`, and the alarms "single copy" and "no history" |
+| Every build chat closed with "open a new chat" and waited for the user | The work stood still 9 hours out of 24 in one day | The baton: the chat passes the work on disk, a watchdog starts the next chat |
+| One chat died in silence: a chain of commands started in the background, a timer that was never armed again | 3 hours and 26 minutes with nothing running | A shift's life is read from its files; a silent shift is replaced at the next tick; one timer while work is in flight |
+| A short "Done" from the user was read as a possible stop | A shift closed at 150,000 tokens of context, with room left | With the baton on, only "stop" stops |
+| The shifts started by the scheduled task were not in the list of sessions, and never on the phone | The user could open only the one shift that a chat had linked for them | `baton.py status` gives the link of every shift and says whether it shows on the phone |
+| Usage could only be told as a percentage of a plan | A number that means nothing on another plan, or to another person | `usage.py --days`: millions of tokens per day |
 
 Research on software teams (the DORA reports) finds that AI raises delivery speed and instability together. Most rules added since the first version work on stability.
 
@@ -204,6 +248,8 @@ Research on software teams (the DORA reports) finds that AI raises delivery spee
 2. **The prompt cache does not live long.** In our measurements a session kept it for about an hour and a subagent for 5 minutes. Come back later and the next message rereads the whole history at full price. `usage.py` shows your own numbers.
 3. **`/compact` is not free.** To summarize the conversation, Claude has to read all of it.
 4. **Every new session or subagent pays its own startup:** project instructions, memory, tools. Start helpers in the project folder, with the cheapest model that can do the job.
+
+5. **Most tokens are reads from the cache.** On the original project a day of work went through 180 million to 1.85 billion tokens, and about 96% of them were read from the cache, at a tenth of the price. `usage.py --days 14` shows your own days in millions of tokens, two ways: all tokens, and tokens weighted by price.
 
 So: small context is cheap, large context is expensive on every single message.
 
@@ -224,21 +270,25 @@ What has been used, and for how long:
 - Bands, automatic triage, measured usage, proof pictures and the environment check have been in daily use on that project since early December 2026.
 - Flow metrics and the backup have been in use there since 5 December 2026.
 - Tags at acceptance and "keep the previous build" are decided there and not yet proven in use.
+- The baton has been in use there since 10 December 2026. In its first night, four shifts of 105 to 132 minutes followed each other with no human step and saved 7 commits. One night is only a start. The guards are there for the nights that go wrong.
 
-The scripts in this repository are a generalized rewrite of the ones used on that project. They are covered by 66 tests, run on Python 3.9 and 3.14. The tests were checked with `mutate.py`: the code was broken on purpose in 89 places, and every break was caught. `usage.py` was compared with the original on 46 real helpers and gave the same numbers.
+The scripts in this repository are a generalized rewrite of the ones used on that project. They are covered by 80 tests, run on Python 3.9 and 3.14. The tests were checked with `mutate.py`: the code was broken on purpose in 89 places, then in 39 more for the baton and the tokens per day, and every break was caught. `usage.py --days` gave the same daily numbers as the original project's own count. `usage.py` was compared with the original on 46 real helpers and gave the same numbers.
 
-The skill was then run end to end by fresh Claude agents (Sonnet) that knew nothing about it, on a small test project: a new idea, a plan, slices built across several chats, a report round and a question round. That trial found a session lock that was never released, two false alarms and a number of unclear sentences. They are fixed in relay 3.1 (see the [changelog](CHANGELOG.md)). The skill has not yet been used on a real project by someone other than its author. Issues are welcome.
+The skill was then run end to end by fresh Claude agents (Sonnet) that knew nothing about it, on a small test project: a new idea, a plan, slices built across several chats, a report round and a question round. That trial found a session lock that was never released, two false alarms and a number of unclear sentences. They are fixed in relay 3.1 (see the [changelog](CHANGELOG.md)). The text of relay 4 (the baton) has not been through such a trial yet. The skill has not yet been used on a real project by someone other than its author. Issues are welcome.
 
 ```bash
 python3 -m unittest discover -s tests
 ```
 
-`usage.py` reads Claude Code's local transcript files. Their format is not a public interface and can change.
+`usage.py` and `baton.py` read Claude Code's local transcript files, and `baton.py status` also reads the desktop app's session records to find the link of a shift. Their format is not a public interface and can change. If it does, the links go missing and the rest keeps working.
 
-Left out on purpose, because it depends too much on one setup: a web page for reordering the queue. A scheduled dispatcher that started work unattended was tried on the original project and retired after two failed slices in a row.
+The baton was proven with the scheduled tasks of the Claude desktop app on macOS. Other ways to run the watchdog every 30 minutes are untested.
+
+Left out on purpose, because it depends too much on one setup: a web page for reordering the queue. An earlier attempt at unattended work, a scheduled dispatcher that started helpers with no build chat to verify them, was retired on the original project after two failed slices in a row. The baton is built the other way round: every shift is a full build chat that follows the same cycle.
 
 ## Upgrading
 
+- **From relay 3:** update the skill. Nothing to run: the baton is off until you ask for it, and an old plan works as it is.
 - **From relay 2:** update the skill, then run `triage.py` once in each plan. It gives every slice its band. If you had already agreed to local commits, also run `state.py config commits true`. Nothing else changes: an old `state.json` is read as it is.
 - **From relay 1:** the slice table moved from `PLAN.md` to `state.json`, and `STATE.md` is generated. Ask Claude to migrate the plan: it runs `state.py init <project>` (which keeps `PLAN.md` and `LOG.md`), adds the open slices, then regenerates `STATE.md` with `board.py --force`.
 

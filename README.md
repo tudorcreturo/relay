@@ -6,9 +6,11 @@ Each session delivers small, verified slices of the project and passes the baton
 
 From relay 4, the sessions can pass the baton by themselves while you are away. You come back once a day, answer the open questions and try what was built.
 
+From relay 4.2, the plan has a page in your browser: the queue in the order the build chat takes it, why each slice waits, what was done, what waits for you, and the numbers of each day. You reorder the queue there with your mouse.
+
 Pe scurt, în română: [docs/pe-scurt.md](docs/pe-scurt.md).
 
-**Keywords:** Claude Code skill, agent skills, multi-session development, context management, usage limits, parallel agents, handoff, backlog triage, mutation testing, long-running projects, SDLC with AI agents.
+**Keywords:** Claude Code skill, agent skills, multi-session development, project dashboard, context management, usage limits, parallel agents, handoff, backlog triage, mutation testing, long-running projects, SDLC with AI agents.
 
 ## Who this is for
 
@@ -50,6 +52,7 @@ git clone https://github.com/tudorcreturo/relay.git ~/.claude/skills/relay
 3. Type `/relay` and your idea, in everyday words. Example: `/relay Add a portfolio page with projects grouped by category and a full-screen gallery.`
 4. Answer at most 3 questions and approve the plan.
 5. Next time, open a new chat and type only `/relay`.
+6. To see the plan at any time, ask "show me the plan": the page opens in your browser.
 
 Already installed? Update it:
 
@@ -73,6 +76,7 @@ Requirements: Claude Code, Git, Python 3.9 or newer (standard library only), mac
 | "keep going without me" | build chat | turns the baton on: the chats hand over by themselves until the queue is empty or you say stop |
 | "where is the build chat?" | any chat | who works now, since when, and the link that opens that chat |
 | "stop the baton" | any chat | no new chat starts by itself; the one that works finishes its slice |
+| "show me the plan" | any chat | Claude starts the page and gives you its link (see "The page" below) |
 
 Questions and reports live in their own chats so the build chat stays small.
 
@@ -127,6 +131,8 @@ Inside your project, in `plan/<project>/`:
 | `.active` | session lock, so two build chats never work on the same plan (ignored by git) |
 | `baton.json` | the baton: on or off, which shift holds it, the last shifts (ignored by git) |
 | `usage-days.json` | the tokens of each finished day, kept because transcripts get deleted |
+| `moves.log` | every move you made on the page, so "Undo the last move" can put it back |
+| `page.css` | optional: your own look for the page (see "The page") |
 
 Keep `plan/` in git. Once you agree to local commits, relay commits it together with each slice, so the queue and the handoffs have the same history as the code. See [`examples/portfolio/`](examples/portfolio/) for a filled-in plan.
 
@@ -145,6 +151,7 @@ They do the bookkeeping that would otherwise cost tokens on every session, and t
 | `usage.py` | measures, from Claude Code's own transcripts, what each helper consumed: minutes, turns, largest context, cold-cache turns; with `--days`, the tokens of each day, in millions | helpers that quietly pass 250,000 tokens; estimates built on hope; usage that can only be told as a percentage of a plan |
 | `baton.py` | lets build chats hand over by themselves: who holds the baton, whether that chat is alive, when the next one may start; `status` gives the link that opens each shift | hours with nothing running because a chat waited for you; a chat that died and nobody noticed; shifts you cannot find |
 | `flow.py` | measures results: time from "reported" to "done", and how many bugs come back after each round of deliveries | going faster while the product gets worse |
+| `page.py` | the plan as a page on your computer: queue, done, to decide, numbers per day; you reorder the queue with the mouse, with undo | asking a chat "where are we?" and paying tokens for the answer; a queue that looks stuck because nobody says why it waits |
 | `backup.py` | pushes to a private remote (never forced, with a search for secrets first) and mirrors the plan folder without deleting | two weeks of work in a single copy |
 | `verify_patch.py` | checks on clean clones that a helper's patch equals its tree, applies on today's HEAD, and passes your check command | forgotten files; patches that break after others landed |
 | `mutate.py` | breaks the new code on purpose and expects the tests to fail | green tests that check nothing |
@@ -156,6 +163,26 @@ You can use them by hand too:
 ```bash
 python3 ~/.claude/skills/relay/scripts/triage.py --explain
 ```
+
+## The page
+
+In the project folder:
+
+```bash
+python3 ~/.claude/skills/relay/scripts/page.py --open
+```
+
+Or ask any chat to "show me the plan". The page opens at `http://127.0.0.1:8197` and reads the plan again every 30 seconds. It costs no tokens. Ctrl+C in the Terminal stops it.
+
+- **Top:** the baton (if you turned it on), who is working now, and three counters for you: open questions, provisional decisions to check, steps only you can take.
+- **Queue:** the open slices in the order the build chat takes them, grouped in bands, with the finish line. Every card says, in plain words, why it waits: for another slice, for you, below the finish line. Drag a card or use its arrows to change the order; "Undo the last move" puts it back.
+- **Done:** what was finished, day by day, with how it was checked and the proof picture.
+- **To decide:** the questions and provisional decisions waiting for you. You answer them in a `/relay questions` chat.
+- **Numbers:** one row per day for the last two weeks: slices done, redone, bugs reported and fixed, median hours to done, tokens. Colours go from the worst day to the best, per column.
+
+The page changes only the order of the queue, through the same lock as the scripts. It listens on your computer only (127.0.0.1) and refuses changes that do not come from the page itself.
+
+**Your own look.** Put CSS in `plan/<project>/page.css`. The page loads it after its own styles, so you can change the colours, the fonts, the corners or the layout. The colours are variables in `:root` (`--bg`, `--card`, `--text`, `--accent`, `--good`, `--bad`, one per kind of slice, `--radius`, `--font`). Updating relay never touches your file. To give it your design system, ask Claude: "restyle the relay page with my design system, only in plan/<project>/page.css".
 
 ## Two paces
 
@@ -284,7 +311,7 @@ What has been used, and for how long:
 - Tags at acceptance and "keep the previous build" are decided there and not yet proven in use.
 - The baton has been in use there since 10 December 2026. In its first night, four shifts of 105 to 132 minutes followed each other with no human step and saved 7 commits. One night is only a start. The guards are there for the nights that go wrong.
 
-The scripts in this repository are a generalized rewrite of the ones used on that project. They are covered by 92 tests, run on Python 3.9 and 3.14. The tests were checked with `mutate.py`: the code was broken on purpose in 89 places, then in 39 more for the baton and the tokens per day, and every break was caught. The fixes that came out of the baton's trial were broken in 26 places: 25 were caught at once, and the last one showed a test that was too loose, which was tightened. `usage.py --days` gave the same daily numbers as the original project's own count. `usage.py` was compared with the original on 46 real helpers and gave the same numbers.
+The scripts in this repository are a generalized rewrite of the ones used on that project. They are covered by 96 tests, run on Python 3.9 and 3.14. The tests were checked with `mutate.py`: the code was broken on purpose in 89 places, then in 39 more for the baton and the tokens per day, and every break was caught. The fixes that came out of the baton's trial were broken in 26 places: 25 were caught at once, and the last one showed a test that was too loose, which was tightened. The page (relay 4.2) was broken in 6 places: 5 were caught at once, and the sixth led to one more test. `usage.py --days` gave the same daily numbers as the original project's own count. `usage.py` was compared with the original on 46 real helpers and gave the same numbers.
 
 The skill was then run end to end by fresh Claude agents (Sonnet) that knew nothing about it, on a small test project: a new idea, a plan, slices built across several chats, a report round and a question round. That trial found a session lock that was never released, two false alarms and a number of unclear sentences. They are fixed in relay 3.1 (see the [changelog](CHANGELOG.md)).
 
@@ -300,10 +327,11 @@ python3 -m unittest discover -s tests
 
 The baton was proven with the scheduled tasks of the Claude desktop app on macOS. Other ways to run the watchdog every 30 minutes are untested.
 
-Left out on purpose, because it depends too much on one setup: a web page for reordering the queue. An earlier attempt at unattended work, a scheduled dispatcher that started helpers with no build chat to verify them, was retired on the original project after two failed slices in a row. The baton is built the other way round: every shift is a full build chat that follows the same cycle.
+The page (relay 4.2) is a generalized rewrite of the queue page used every day on the original project. It was tried in a browser on the example plan; it has not yet been run by fresh agents in a trial. An earlier attempt at unattended work, a scheduled dispatcher that started helpers with no build chat to verify them, was retired on the original project after two failed slices in a row. The baton is built the other way round: every shift is a full build chat that follows the same cycle.
 
 ## Upgrading
 
+- **From relay 4 or 4.1:** update the skill (`git -C ~/.claude/skills/relay pull`). Nothing to run. The page is new: see "The page".
 - **From relay 3:** update the skill. Nothing to run: the baton is off until you ask for it, and an old plan works as it is.
 - **From relay 2:** update the skill, then run `triage.py` once in each plan. It gives every slice its band. If you had already agreed to local commits, also run `state.py config commits true`. Nothing else changes: an old `state.json` is read as it is.
 - **From relay 1:** the slice table moved from `PLAN.md` to `state.json`, and `STATE.md` is generated. Ask Claude to migrate the plan: it runs `state.py init <project>` (which keeps `PLAN.md` and `LOG.md`), adds the open slices, then regenerates `STATE.md` with `board.py --force`.

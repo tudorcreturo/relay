@@ -1450,5 +1450,94 @@ class UsageDaysTests(Case):
         self.assertIn("at least 1", self.run_fail("usage", "--projects-dir", str(self.projects), "--days", "0"))
 
 
+class PageTests(Case):
+    """The plan as a page: what it shows comes from the other scripts, and it changes only the order."""
+
+    def setUp(self):
+        super().setUp()
+        if str(SCRIPTS) not in sys.path:
+            sys.path.insert(0, str(SCRIPTS))
+        import page
+        self.page = page
+        self.add("Grid", "--kind", "feature", "--writes", "src/grid.css", "--name", "The project grid",
+                 "--description", "The projects show as a grid.", "--done-when", "the grid shows")
+        self.add("Filter", "--kind", "feature", "--writes", "src/filter.js", "--needs", "F1", "--brief", "b.md")
+        self.add("Domain", "--kind", "user")
+
+    def test_json_shows_the_queue_in_plain_words(self):
+        data = json.loads(self.run_ok("page", "--json"))
+        cards = {c["id"]: c for c in data["queue"]}
+        self.assertEqual(cards["F1"]["name"], "The project grid")
+        self.assertTrue(cards["F1"]["ready"])
+        self.assertIn("waits for F1 (position", cards["F2"]["reasons"][0])
+        self.assertEqual(cards["U1"]["reasons"], ["a step only you can take"])
+        self.assertEqual(data["counters"]["can_start"], 1)
+        self.assertEqual(data["for_you"]["steps"], 1)
+        self.assertIn("No build chat is working", data["chat"])
+        self.add("Footer", "--kind", "feature")             # no files listed
+        self.run_ok("slices", "start", "F1")
+        cards = {c["id"]: c for c in json.loads(self.run_ok("page", "--json"))["queue"]}
+        # Solo: one slice at a time, so the footer only waits for the chat to be free, not for files.
+        self.assertEqual((cards["F3"]["ready"], cards["F3"]["reasons"]), (True, []))
+        self.assertEqual(cards["F1"]["status"], "doing")
+
+    def test_a_move_is_logged_and_undo_puts_it_back_exactly(self):
+        before = self.state()
+        self.assertEqual(self.order()[0], "U1")       # triage puts the user's step first
+        self.assertEqual(self.page.move(self.plan, "F2", top=True), "now")
+        self.assertEqual(self.order()[0], "F2")
+        self.page.move(self.plan, "U1", bottom=True)
+        self.assertEqual(self.order()[-1], "U1")
+        self.assertEqual(self.page.undo(self.plan), "U1")
+        self.assertEqual(self.page.undo(self.plan), "F2")
+        self.assertEqual(self.state(), before)
+        self.assertIsNone(self.page.undo(self.plan))
+        with self.assertRaises(ValueError):
+            self.page.move(self.plan, "F1", before="NOPE")
+        self.assertEqual(self.state(), before)        # a refused move changes nothing
+        self.assertEqual(len((self.plan / "moves.log").read_text().splitlines()), 4)
+
+    def serve(self):
+        import http.client
+        import threading
+        from http.server import ThreadingHTTPServer
+        server = ThreadingHTTPServer(("127.0.0.1", 0), self.page.Page)
+        self.page.Page.plan, self.page.Page.port = self.plan, server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        host = "127.0.0.1:%d" % server.server_address[1]
+
+        def call(method, path, body=None, origin="http://" + host, host_header=host):
+            connection = http.client.HTTPConnection(host, timeout=10)
+            headers = {"Host": host_header, "Content-Type": "application/json"}
+            if origin:
+                headers["Origin"] = origin
+            connection.request(method, path, body=json.dumps(body) if body is not None else None, headers=headers)
+            answer = connection.getresponse()
+            return answer.status, answer.read()
+        return call
+
+    def test_server_accepts_changes_only_from_its_own_page(self):
+        call = self.serve()
+        self.assertEqual(call("POST", "/api/move", {"id": "F2", "top": True}, origin="http://evil.example")[0], 403)
+        self.assertEqual(call("POST", "/api/move", {"id": "F2", "top": True}, origin=None)[0], 403)
+        self.assertEqual(call("GET", "/api/data", host_header="evil.example:80")[0], 403)
+        self.assertEqual(self.order()[0], "U1")
+        status, body = call("POST", "/api/move", {"id": "F2", "top": True})
+        self.assertEqual((status, json.loads(body)["ok"]), (200, True))
+        self.assertEqual(self.order()[0], "F2")
+        self.assertEqual(call("POST", "/api/move", {"id": "NOPE", "top": True})[0], 400)
+        status, body = call("GET", "/api/data")
+        self.assertEqual(json.loads(body)["queue"][0]["id"], "F2")
+
+    def test_own_css_is_served_from_the_plan(self):
+        call = self.serve()
+        self.assertEqual(call("GET", "/theme.css"), (200, b""))
+        (self.plan / "page.css").write_text(":root { --accent: #d6336c; }", encoding="utf-8")
+        self.assertIn(b"#d6336c", call("GET", "/theme.css")[1])
+        self.assertIn(b'href="/theme.css"', call("GET", "/")[1])
+
+
 if __name__ == "__main__":
     unittest.main()

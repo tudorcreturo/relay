@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-12 (relay 4.2: the page)
+Asking a chat "where are we?" costs tokens every time, and the answer is gone with the chat. On the original project a local page of the queue had been in daily use; it is now part of relay, generalized.
+- **`page.py`**: the plan as a page on 127.0.0.1:8197, in plain words. The baton and who works now; three counters for the user (questions, provisional decisions, their own steps); the queue in pick order, in bands, with the finish line and why each slice waits; what was done, day by day, with its evidence and proof picture; the questions and provisional decisions waiting for the user; one row per day for two weeks (done, redone, bugs reported and fixed, median hours to done, tokens), coloured per column from the worst day to the best. Zero tokens: it asks `slices.py`, `questions.py`, `flow.py`, `baton.py` and `usage.py` instead of repeating their rules.
+- **Reordering with the mouse.** Drag a card or use its arrows. A move takes the plan's lock, is written atomically and is logged in `plan/<slug>/moves.log`; "Undo the last move" puts the slice back with its band and its place. Nothing else is written. The page listens on 127.0.0.1 only and refuses a change whose Origin or Host is not its own.
+- **Your own look.** `plan/<slug>/page.css` is loaded after the page's styles: colours are variables in `:root`. Updating relay never touches it.
+- "show me the plan" is a new row in the mode table of the skill. `slices.py move` now goes through `slices.move()`, which the page shares.
+- In solo pace, a slice that only waits for the chat to be free shows as ready; file clashes are not listed, because one slice runs at a time.
+- 96 tests on Python 3.9 and 3.14. The page was broken on purpose in 6 places; 5 were caught at once and the sixth led to one more test. Not yet run by fresh agents in a cold-read trial.
+- Upgrade: `git -C ~/.claude/skills/relay pull`. Nothing to run.
+
 ## 2026-12-10 (relay 4.1, fixes from the cold-read trial of the baton)
 The baton was run by fresh Claude agents that knew nothing about it, on a test project: "keep going without me" in a build chat, the watchdog's chat that waits and the one that becomes a shift, "where is the build chat?", a `/relay` typed while a shift was alive, a shift that had lost the baton, "stop it until Monday", the tokens per day. A reader who does not write code went through the README. The handover itself worked end to end. What the trial found:
 - **The text of the scheduled task did not reach the user.** The chat pointed to a file and left two paths to fill in. `baton.py start` now prints the task's four settings and its instructions with the paths filled in, and `baton.py task` prints them again.

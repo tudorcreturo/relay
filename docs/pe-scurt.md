@@ -80,6 +80,18 @@ O oprești oricând cu „stop”. Conversația care lucrează își termină fe
 - În aplicația de pe calculator, turele pornite de paznic stau la **Scheduled**. În lista obișnuită de conversații lipsesc.
 - Pe telefon vezi o tură doar după ce pornești pentru ea **Remote Control**, din conversația ei. Aplicația face asta singură numai pentru conversațiile pornite de tine.
 
+## Pagina planului
+
+Din relay 4.2, planul are o pagină în browser. Spui „show me the plan” într-o conversație, iar Claude o pornește și îți dă legătura. Merge doar pe calculatorul tău și nu consumă tokeni.
+
+- **Sus:** cine lucrează acum și trei numere pentru tine: întrebările deschise, deciziile provizorii de verificat, pașii pe care doar tu îi poți face.
+- **Queue (coada):** feliile, în ordinea în care le ia Claude. Fiecare spune de ce așteaptă. Le muți cu mouse-ul, iar „Undo the last move” anulează ultima mutare.
+- **Done:** ce s-a terminat, pe zile, cu dovada.
+- **To decide:** întrebările care te așteaptă. Le răspunzi într-o conversație `/relay questions`.
+- **Numbers:** câte un rând pe zi: ce s-a livrat, ce s-a refăcut, buguri, tokeni.
+
+**Cu aspectul tău.** Culorile și fonturile se schimbă într-un singur fișier, `plan/<proiect>/page.css`. Îi poți cere lui Claude: „restyle the relay page with my design system, only in plan/<proiect>/page.css”. La actualizarea lui relay, fișierul tău rămâne neatins.
+
 ## Cât consumă
 
 Abonamentul îți arată consumul ca procent, iar procentul depinde de abonament. De aceea relay îl măsoară și în **milioane de tokeni pe zi**. Un token este o bucățică de text, cam trei sferturi dintr-un cuvânt.

@@ -351,23 +351,37 @@ def cmd_ask(args, plan):
     print("question saved on %s" % args.id)
 
 
+def move(state, item_id, top=False, bottom=False, before=None):
+    """Move a slice to the top, to the bottom or before another one, and return its new band.
+    The order belongs to the user from then on. Raises ValueError and changes nothing on a bad request."""
+    if sum(bool(x) for x in (top, bottom, before)) != 1:
+        raise ValueError("Pass exactly one of --top, --bottom, --before <id>.")
+    queue = state["queue"]
+    item = next((i for i in queue if i["id"] == item_id), None)
+    if item is None:
+        raise ValueError("No slice with id %s in the queue." % item_id)
+    if before == item_id:
+        raise ValueError("A slice cannot move before itself.")
+    other = next((i for i in queue if i["id"] == before), None) if before else None
+    if before and other is None:
+        raise ValueError("No slice with id %s in the queue." % before)
+    queue.remove(item)
+    position = 0 if top else len(queue) if bottom else queue.index(other)
+    queue.insert(position, item)
+    # A moved slice takes the band of its new neighbour and is never touched by triage again.
+    neighbour = queue[position + 1] if position + 1 < len(queue) else queue[position - 1] if position else {}
+    band = "now" if top else neighbour.get("band") or item.get("band") or "planned"
+    item.update(pinned=True, band=band, rank=[0], why="moved by the user")
+    item.pop("ambiguous", None)
+    return band
+
+
 def cmd_move(args, plan):
-    if sum(bool(x) for x in (args.top, args.bottom, args.before)) != 1:
-        lib.die("Pass exactly one of --top, --bottom, --before <id>.")
     with lib.edit(plan) as state:
-        queue = state["queue"]
-        item = lib.find_item(state, args.id)
-        if args.before == args.id:
-            lib.die("A slice cannot move before itself.")
-        other = lib.find_item(state, args.before) if args.before else None
-        queue.remove(item)
-        position = 0 if args.top else len(queue) if args.bottom else queue.index(other)
-        queue.insert(position, item)
-        # A moved slice takes the band of its new neighbour and is never touched by triage again.
-        neighbour = queue[position + 1] if position + 1 < len(queue) else queue[position - 1] if position else {}
-        band = "now" if args.top else neighbour.get("band") or item.get("band") or "planned"
-        item.update(pinned=True, band=band, rank=[0], why="moved by the user")
-        item.pop("ambiguous", None)
+        try:
+            band = move(state, args.id, args.top, args.bottom, args.before)
+        except ValueError as error:
+            lib.die(str(error))
     print("moved %s (%s)" % (args.id, band))
 
 

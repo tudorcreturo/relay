@@ -1,6 +1,6 @@
 ---
 name: relay
-description: Plan and resume software projects that span many Claude Code sessions (a website, an app) without wasting context or usage limits. Slices run one at a time or with parallel helpers, state lives on disk, small Python scripts keep it and sort the queue. With the baton on, build chats hand over to each other while the user is away. Use when the user types /relay (with or without an idea), /relay questions, /relay report, or asks to "continue the project", "pick up where we left off", "plan this across sessions", "what do you need me to decide", "close the session", "keep going without me", "where is the build chat", or "stop the baton".
+description: Plan and resume software projects that span many Claude Code sessions (a website, an app) without wasting context or usage limits. Slices run one at a time or with parallel helpers, state lives on disk, small Python scripts keep it and sort the queue. With the baton on, build chats hand over to each other while the user is away. Use when the user types /relay (with or without an idea), /relay questions, /relay report, or asks to "continue the project", "pick up where we left off", "plan this across sessions", "what do you need me to decide", "close the session", "keep going without me", "where is the build chat", "stop the baton", or "show me the plan" (the page).
 ---
 
 # /relay: multi-session projects in small slices
@@ -33,6 +33,7 @@ Goal: every session starts small, delivers verified slices, and closes cleanly. 
 | `python3 R/scripts/usage.py` | what the helpers consumed, measured from the transcripts; `--days N`: tokens per day on this computer, in millions, with this project's part |
 | `python3 R/scripts/baton.py` | `start`, `task`, `stop`, `tick`, `take`, `sign`, `pulse`, `pass`, `status`: build chats that hand over by themselves |
 | `python3 R/scripts/flow.py` | results: time from reported to done, bugs that come back |
+| `python3 R/scripts/page.py` | the plan as a page on 127.0.0.1:8197: queue, done, to decide, numbers; the user reorders the queue there (logged in `moves.log`, with undo); `--json` prints the data once |
 | `python3 R/scripts/backup.py` | a second copy: push to a private remote, mirror the plan folder |
 | `python3 R/scripts/verify_patch.py` | verify a helper's patch on clean clones |
 | `python3 R/scripts/mutate.py` | break the new code on purpose; tests must notice |
@@ -49,6 +50,7 @@ Goal: every session starts small, delivers verified slices, and closes cleanly. 
 | `/relay scheduled shift` (typed by the watchdog task) | read `R/references/baton.md`, then B. Resume as a shift |
 | "keep going without me", "hand over by yourselves" | read `R/references/baton.md` and follow "Turning it on" |
 | "where is the build chat?", "what is it doing?" | `baton.py status`: give the user the link of the shift in progress and say whether it shows on their phone; no building |
+| "show me the plan", "open the page", "the dashboard" | start `page.py` in the background, in the project folder (`python3 R/scripts/page.py --open`; another free port with `--port N` if 8197 is taken) and give the user the link it prints; no building. It shows the queue, what was done, what waits for them, the numbers per day. To restyle it, the user's CSS goes in `plan/<slug>/page.css`; never edit `page.py` for looks |
 | "stop the baton", "pause it", or "stop" said to a shift | `baton.py stop --reason "<their words>"`, then tell them what still runs (`R/references/baton.md`, "Stopping and starting"); no building |
 | "close the session" | C. Close |
 

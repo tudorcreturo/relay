@@ -257,13 +257,59 @@ def eta_line(state):
                                         "" if measured else " (a guess: fewer than 3 slices measured)")
 
 
-def baton_on(plan):
-    """True when the user turned the baton on for this plan (baton.py): build chats hand over by themselves."""
+def baton(plan):
+    """(on, holder) of the plan's baton, which baton.py keeps: (False, None) when the plan has none.
+    The holder is the shift in progress: its number, title, session, origin and start."""
     try:
         with open(plan / "baton.json", encoding="utf-8") as f:
-            return bool(json.load(f).get("on"))
+            data = json.load(f)
+        return bool(data.get("on")), data.get("holder") or None
     except (OSError, ValueError, AttributeError):
+        return False, None
+
+
+def baton_on(plan):
+    """True when the user turned the baton on for this plan (baton.py): build chats hand over by themselves."""
+    return baton(plan)[0]
+
+
+def my_session():
+    """The Claude Code session a script runs in (Claude Code sets it for the commands it runs), or None."""
+    if "RELAY_BATON_SESSION" in os.environ:        # tests only
+        return os.environ["RELAY_BATON_SESSION"] or None
+    return os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+
+
+def holds_baton(holder, title):
+    """True when the chat that runs the script is the shift `holder`: by its session where both are known,
+    else by the title."""
+    if not holder:
         return False
+    mine = my_session()
+    if mine and holder.get("session"):
+        return holder["session"] == mine
+    return bool(holder.get("title") and title and same_session(holder["title"], title))
+
+
+def baton_line(plan):
+    """One line about the baton for `state.py resume` and `state.py status`, or None while it is off.
+    It names the next step, because the lock step of a resume comes before anything else is read."""
+    on, holder = baton(plan)
+    if not on:
+        return None
+    if not holder:
+        return ("baton: on, no shift in progress. The baton replaces the session lock: read references/baton.md, "
+                "then `baton.py take --title` in place of `state.py lock`.")
+    if my_session() and holder.get("session") == my_session():
+        if not holder.get("signed"):
+            return ("baton: on, this chat holds it (shift %s, not signed yet): read references/baton.md, set the "
+                    "title, then `baton.py sign --title`." % holder.get("shift"))
+        return ("baton: on, this chat holds it (shift %s): `baton.py pulse --title` at every cycle, `baton.py pass` "
+                "as the last command." % holder.get("shift"))
+    return ('baton: on, shift %s holds it ("%s", started by %s). Read references/baton.md, then ask with '
+            "`baton.py take --title` in place of `state.py lock`: it answers BUSY while that shift is alive."
+            % (holder.get("shift"), holder.get("title") or "no title yet",
+               "the watchdog" if holder.get("origin") == "scheduled" else "the user"))
 
 
 def open_questions(state):

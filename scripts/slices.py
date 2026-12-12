@@ -262,6 +262,10 @@ def cmd_start(args, plan):
     if item["base"]:
         print("rollback point: commit %s" % item["base"])
     print("\n".join(contract(item)))
+    # Both chats of the second cold-read trial kept the title "... state" to the end: the title is how the
+    # user finds the chat that works.
+    doing = [row["id"] for row in state["queue"] if row["status"] == "doing"][:3]
+    print('session title: its last part is now "%s" (the date and the time stay)' % " ".join(doing))
     if item["attempts"] > 2:
         print("Third attempt or more: split it, or mark it blocked and say why.")
 

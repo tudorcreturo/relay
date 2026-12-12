@@ -70,7 +70,9 @@ Paznicul oprește singur totul și te anunță o singură dată, dacă ceva merg
 - nu mai e nimic de lucrat;
 - calculatorul a rămas pe baterie (atunci doar așteaptă).
 
-O pornești cu vorbele „mergi mai departe fără mine”. O oprești oricând cu „stop”.
+O pornești cu vorbele „mergi mai departe fără mine”. Claude îți scrie în răspuns sarcina programată de creat: patru setări și un text scurt. O creezi o singură dată în aplicație sau îi spui „creeaz-o tu”. Calculatorul rămâne pornit, treaz și la priză, cu aplicația Claude deschisă.
+
+O oprești oricând cu „stop”. Conversația care lucrează își termină felia, iar alta nu mai pornește.
 
 ## Cum vezi ce face
 

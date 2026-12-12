@@ -45,6 +45,7 @@ PLAN_TEMPLATE = """# {title}
 """
 RULES_FALLBACK = "# Rules for helpers\n\nWork only in your clone. Decide, write it down, hand off on disk.\n"
 IGNORED = ".active\n*.lock\n*.tmp\n.backup-last.json\n.backup.log\nbaton.json\n"
+PRODUCT = (".", ":(exclude)plan", ":(exclude).claude")      # git paths: everything but the plan and Claude's folder
 LISTS = ("milestones",)
 FLAGS = ("proof_shots", "commits")
 
@@ -150,20 +151,32 @@ def cmd_status(args, plan):
     head = lib.git(root, "rev-parse", "--short", "HEAD")
     if head:
         # The plan folder and Claude's own folder are not product work.
-        dirty = lib.git(root, "status", "--porcelain", "--", ".", ":(exclude)plan", ":(exclude).claude")
-        # A commit that only saves the plan folder (the closing commit) is not work done outside relay.
-        moved = state["head"] and state["head"] != head and lib.git(
-            root, "diff", "--quiet", state["head"], "HEAD", "--", ".", ":(exclude)plan", ":(exclude).claude") is None
-        if moved:
+        dirty = lib.git(root, "status", "--porcelain", "--", *PRODUCT)
+        if state["head"] and state["head"] != head and outside_work(root, plan, state["head"]):
             print("STALE: HEAD is %s, state was closed at %s. Work happened outside relay." % (head, state["head"]))
         if dirty:
             print("DIRTY: %d uncommitted paths outside plan/." % len(dirty.splitlines()))
     info = lock_info(plan)
     if info and info[1] < lib.LOCK_TTL:
         print("lock: held by '%s', %d min ago" % (info[0], info[1] / 60))
-    if lib.baton_on(plan):
-        print("baton: on, build chats hand over by themselves (baton.py status shows the shifts)")
+    baton = lib.baton_line(plan)
+    if baton:
+        print(baton)
     print(lib.eta_line(state))
+
+
+def outside_work(root, plan, since):
+    """True if the product changed after the commit `since` in a commit that leaves the plan folder alone.
+    A slice's own commit saves the code and the plan folder together, and the closing commit saves only the
+    plan folder: neither is work done outside relay, even when this chat or a shift that died made it."""
+    if lib.git(root, "diff", "--quiet", since, "HEAD", "--", *PRODUCT) is not None:
+        return False                                    # only the plan folder changed
+    commits = lib.git(root, "rev-list", "%s..HEAD" % since, "--", *PRODUCT)
+    if commits is None:
+        return True                                     # `since` is unknown here: the history was rewritten
+    folder = str(plan.relative_to(root))
+    return any(not lib.git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", commit, "--", folder)
+               for commit in commits.split())
 
 
 def title_line():
@@ -173,9 +186,12 @@ def title_line():
 
 def cmd_resume(args, plan):
     resume = lib.load(plan)["resume"]
+    baton = lib.baton_line(plan)        # said here, because the lock step comes before `state.py status`
     if not resume:
         print("Nothing to resume: start from the queue.")
         print(title_line())
+        if baton:
+            print(baton)
         return
     age = lib.minutes_since(resume["at"])
     if resume["mode"] == "continue_here" and age * 60 < lib.CACHE_TTL:
@@ -184,9 +200,17 @@ def cmd_resume(args, plan):
         raise SystemExit(10)
     print("Resume here. Next step: %s" % resume["next_step"])
     print(title_line())
+    if baton:
+        print(baton)
 
 
 def cmd_lock(args, plan):
+    if lib.baton_on(plan):
+        # Two chats started in the same minute carry the same title, and the lock cannot tell them apart.
+        lib.die("The baton is on for this plan: it keeps the session lock, and it tells chats apart by their "
+                "session, not by their title.\nIn place of `state.py lock`: `baton.py take --title \"%s\"` when the "
+                "chat starts (`baton.py sign` after a TAKE from the watchdog), `baton.py pulse --title \"%s\"` at "
+                "every cycle after that. See references/baton.md." % (args.owner, args.owner))
     with lib.state_lock(plan):
         info = lock_info(plan)
         if info and info[1] < lib.LOCK_TTL and not lib.same_session(info[0], args.owner) and not args.force:
@@ -213,7 +237,14 @@ def cmd_unlock(args, plan):
 
 
 def cmd_close(args, plan):
-    baton = lib.baton_on(plan)      # with the baton on, the next shift is always a new chat, started by the watchdog
+    baton, holder = lib.baton(plan)  # with the baton on, the next shift is always a new chat, started by the watchdog
+    mine = lib.holds_baton(holder, args.session)
+    if baton and holder and not mine:
+        # This chat lost the baton, or never took it: the resume note belongs to the shift that works.
+        lib.die('LOST: the baton is with shift %s ("%s"), not with this chat, so nothing is closed here: the resume '
+                "note belongs to the shift that works.\nChange nothing in the plan. Add one entry to LOG.md with "
+                "`state.py log` (what this chat has in flight), tell the user in one line, and end the chat."
+                % (holder.get("shift"), holder.get("title") or "no title yet"))
     with lib.edit(plan) as state:
         limit = state["config"]["context_continue"]
         keep = not baton and not args.usage_limit and args.context is not None and args.context < limit
@@ -227,8 +258,11 @@ def cmd_close(args, plan):
         print("The lock stays: it belongs to another chat ('%s')." % lock_info(plan)[0])
     if lib.open_questions(state):
         print("Open questions: %d. Answer them with /relay questions, in another chat." % lib.open_questions(state))
-    if baton:
-        print('The baton is on: now run `baton.py pass --reason "<why you close>"`. Its verdict is your last line.')
+    if baton or mine:
+        # A chat that took the baton passes it also after the baton was stopped: left in place, the chat would
+        # count as a living shift for a while, and the next /relay would be told BUSY.
+        print('The baton is %s: after the commit of the plan folder, run `baton.py pass --reason "<why you close>"`. '
+              "Its verdict is your last line." % ("on" if baton else "stopped, and this chat still holds it"))
     else:
         print("Continue in this chat." if keep else "Open a new chat and type /relay.")
 

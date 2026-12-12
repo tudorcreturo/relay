@@ -843,6 +843,27 @@ class TrialFixTests(Case):
         self.git(self.root, "commit", "-qam", "work done outside relay")
         self.assertIn("STALE: HEAD is", self.run_ok("state", "status"))
 
+    def test_a_slice_commit_with_the_plan_folder_is_not_stale(self):
+        self.repository()
+        self.run_ok("state", "close", "--session", "relay 12/05 16:11 S1", "--next", "n")
+        self.git(self.root, "add", "plan")
+        self.git(self.root, "commit", "-qm", "relay: close")
+        self.add("a feature")
+        self.done("F1")
+        (self.root / "app.txt").write_text("two\n")
+        self.git(self.root, "add", "app.txt", "plan")
+        self.git(self.root, "commit", "-qm", "F1: the code and the plan folder together")
+        self.assertNotIn("STALE", self.run_ok("state", "status"))     # this chat's own slice, or a shift that died
+        (self.root / "app.txt").write_text("three\n")
+        self.git(self.root, "commit", "-qam", "work done outside relay")
+        self.assertIn("STALE: HEAD is", self.run_ok("state", "status"))
+
+    def test_start_says_what_the_session_title_ends_with(self):
+        self.add("one", "--writes", "a.py")
+        self.add("two", "--writes", "b.py")
+        self.assertIn('session title: its last part is now "F1"', self.run_ok("slices", "start", "F1"))
+        self.assertIn('session title: its last part is now "F1 F2"', self.run_ok("slices", "start", "F2", "--force"))
+
     def test_scripts_print_the_time_line_and_the_title(self):
         line = r"^\d\d:\d\d - nothing in progress$"
         self.assertRegex(self.run_ok("state", "status").splitlines()[-1], line)
@@ -988,6 +1009,10 @@ class BatonTests(Case):
     def verdict(self, *args):
         return self.baton(*args).splitlines()[0]
 
+    def refused(self, *args):
+        """BUSY, LOST and NO-SHIFT end with exit code 1, so a chain joined by `&&` stops there."""
+        return self.run_fail("baton", *args)
+
     def data(self):
         return json.loads((self.plan / "baton.json").read_text())
 
@@ -1019,13 +1044,15 @@ class BatonTests(Case):
         self.assertEqual((self.plan / ".active").read_text().strip(), "relay 12/10 02:00 state")
         self.at(20)
         self.assertIn("PULSE: shift 1", self.verdict("pulse", "--title", "relay 12/10 02:00 F1"))
+        self.assertEqual(self.data()["holder"]["title"], "relay 12/10 02:00 F1")      # the title follows the slice
+        self.assertEqual((self.plan / ".active").read_text().strip(), "relay 12/10 02:00 F1")
         self.at(40)                     # 20 minutes after the pulse: still alive
         self.assertIn("is alive", self.verdict("tick"))
         self.assertEqual(self.verdict("pass", "--reason", "context threshold"),
                          "PASSED: shift 1, 40 min, 1 slice finished. The next shift starts by itself at the next "
                          "tick of the watchdog.")
         self.assertFalse((self.plan / ".active").exists())
-        self.assertIn("NO-SHIFT", self.verdict("pass", "--reason", "twice"))
+        self.assertIn("NO-SHIFT", self.refused("pass", "--reason", "twice"))
         self.at(45)
         self.assertRegex(self.verdict("tick"), r"TAKE: shift 2\. Before: shift 1 closed at .* \(passed: context threshold\)")
         row = self.data()["history"][0]
@@ -1039,15 +1066,15 @@ class BatonTests(Case):
         self.baton("sign", "--title", "relay 12/10 02:00 state")
         self.env["RELAY_BATON_SESSION"] = "second"
         self.at(20)
-        self.assertIn("BUSY: the baton is with shift 1", self.verdict("sign", "--title", "relay 12/10 02:20 state"))
+        self.assertIn("BUSY: the baton is with shift 1", self.refused("sign", "--title", "relay 12/10 02:20 state"))
         self.at(40)                     # no pulse, no transcript, no helper, no command: dead
         out = self.baton("tick")
         self.assertIn('TAKE: shift 2. Before: shift 1 ("relay 12/10 02:00 state") died without closing: nothing '
                       "moves any more", out)
         self.assertIn("The shift before died", out)
         self.env["RELAY_BATON_SESSION"] = "first"
-        self.assertIn("LOST: the baton is with shift 2", self.verdict("pulse"))
-        self.assertIn("LOST: the baton is with shift 2", self.verdict("pass", "--reason", "late"))
+        self.assertIn("LOST: the baton is with shift 2", self.refused("pulse"))
+        self.assertIn("LOST: the baton is with shift 2", self.refused("pass", "--reason", "late"))
         self.assertEqual(self.data()["history"][0]["end"], "dead")
         self.assertEqual(self.data()["holder"]["shift"], 2)
 
@@ -1096,13 +1123,13 @@ class BatonTests(Case):
         self.assertIn('TAKE: shift 1 ("relay 12/10 06:30 state"), started by the user.',
                       self.verdict("take", "--title", "relay 12/10 06:30 state"))
         self.assertIn("is already yours", self.verdict("take", "--title", "relay 12/10 06:30 F1"))
-        self.assertIn('BUSY: shift 1 ("relay 12/10 06:30 F1", user', self.verdict("take", "--title", "relay 12/10 06:31 state"))
+        self.assertIn('BUSY: shift 1 ("relay 12/10 06:30 F1", user', self.refused("take", "--title", "relay 12/10 06:31 state"))
         self.assertIn("WAIT: shift 1", self.verdict("tick"))
         self.assertIn("TAKE: shift 2", self.verdict("take", "--title", "relay 12/10 06:31 state", "--force"))
         self.assertEqual(self.data()["history"][0]["end"], "taken by the user")
         self.baton("pass", "--reason", "done")
         self.baton("tick")              # a scheduled shift that has not signed yet
-        self.assertIn("has not signed yet", self.baton("take", "--title", "relay 12/10 06:40 state"))
+        self.assertIn("has not signed yet", self.refused("take", "--title", "relay 12/10 06:40 state"))
 
     def test_the_guards(self):
         self.baton("start")
@@ -1119,7 +1146,7 @@ class BatonTests(Case):
             self.at(45 * shift)
             self.baton("pass", "--reason", "nothing finished")
         self.assertIn("WAIT-PUSH: relay: 2 shifts in a row finished no slice. The baton is stopped", self.verdict("tick"))
-        self.assertIn("WAIT: the baton is stopped (guard", self.verdict("tick"))
+        self.assertRegex(self.verdict("tick"), r"WAIT: the baton is stopped \(guard.*a /relay typed by the user turns it on")
         self.assertIn("The baton was stopped by a guard; it is on again.",
                       self.verdict("take", "--title", "relay 12/10 09:00 state"))
         self.env["RELAY_BATON_FINISHED"] = "1"
@@ -1152,8 +1179,9 @@ class BatonTests(Case):
     def test_passing_without_a_watchdog_or_with_a_stop(self):
         self.baton("start")
         self.baton("take", "--title", "relay 12/10 06:30 state")
-        self.assertIn("PASSED-NO-WATCHDOG: shift 1, 0 min, 1 slice finished. The scheduled task ticked never",
-                      self.verdict("pass", "--reason", "done"))
+        out = self.baton("pass", "--reason", "done")
+        self.assertIn("PASSED-NO-WATCHDOG: shift 1, 0 min, 1 slice finished. The scheduled task ticked never", out)
+        self.assertEqual(out.splitlines()[-1], 'Last line of your message: "Open a new chat and type /relay."')
         self.baton("tick")
         self.at(100)                    # the last tick is 100 minutes old
         self.assertIn("PASSED-NO-WATCHDOG", self.verdict("pass", "--reason", "done"))
@@ -1206,9 +1234,168 @@ class BatonTests(Case):
         self.baton("start")
         self.baton("take", "--title", "relay 12/10 06:30 state")
         out = self.run_ok("state", "close", "--session", "relay 12/10 06:30 state", "--next", "the filter", "--context", "9000")
-        self.assertIn("The baton is on: now run `baton.py pass", out)
+        self.assertIn("The baton is on: after the commit of the plan folder, run `baton.py pass", out)
         self.assertNotIn("Continue in this chat", out)
         self.assertEqual(self.state()["resume"]["mode"], "new_chat")
+
+    # ---------- what the cold-read trial of relay 4 found ----------
+
+    def task_text(self, out):
+        """The instructions of the scheduled task, as printed between the two rules."""
+        rule = "-" * 20
+        rows = out.splitlines()
+        first = rows.index(rule)
+        return rows[first + 1:rows.index(rule, first + 1)]
+
+    def test_start_prints_the_scheduled_task_with_the_paths_filled_in(self):
+        out = self.baton("start")
+        self.assertIn("No tick seen yet", out)
+        root = self.root.resolve()
+        self.assertIn("  Folder: %s\n" % root, out)            # the project, not the plan folder inside it
+        self.assertIn("  Schedule: every 30 minutes", out)
+        command = "python3 %s tick --plan %s" % (SCRIPTS / "baton.py", root / "plan" / "demo")
+        self.assertIn(command, self.task_text(out))
+        self.assertIn("only if they say so in words", out)
+        self.baton("tick")
+        self.assertNotIn("Folder:", self.baton("start"))        # the watchdog ticks: no need to create it again
+        again = self.baton("task")
+        self.assertEqual(self.task_text(again), self.task_text(out))
+        # references/baton.md shows the same instructions, with two placeholders in the command
+        page = (SCRIPTS.parent / "references" / "baton.md").read_text(encoding="utf-8")
+        shown = page.split("```text\n")[1].split("\n```")[0].splitlines()
+        self.assertEqual([row for row in shown if not row.startswith("python3 ")],
+                         [row for row in self.task_text(out) if not row.startswith("python3 ")])
+        self.assertIn("python3 <R>/scripts/baton.py tick --plan <project>/plan/<slug>", shown)
+
+    def test_the_chat_that_turns_the_baton_on_becomes_the_first_shift(self):
+        self.run_ok("state", "lock", "--owner", "relay 12/10 06:30 F1")
+        out = self.baton("start")
+        self.assertIn('Shift 1 is the build chat that holds the session lock ("relay 12/10 06:30 F1")', out)
+        self.assertIn('WAIT: shift 1 ("relay 12/10 06:30 F1") is alive', self.verdict("tick"))
+        self.assertIn("is already yours", self.verdict("take", "--title", "relay 12/10 06:30 F2"))
+        self.assertIn("PASSED: shift 1", self.verdict("pass", "--reason", "done"))
+        self.assertEqual(self.data()["history"][0]["origin"], "user")
+        self.assertNotIn("Shift 2 is the build chat", self.baton("start"))      # no lock: nobody to make a shift of
+
+    def test_the_first_shift_is_the_chat_of_the_lock_not_the_chat_that_ran_start(self):
+        chat = self.projects / "-some-project" / "abc.jsonl"
+        chat.parent.mkdir(parents=True)
+        chat.write_text(json.dumps({"type": "custom-title", "customTitle": "relay 12/10 06:30 F1"}) + "\n")
+        self.run_ok("state", "lock", "--owner", "relay 12/10 06:30 state")
+        self.env["RELAY_BATON_SESSION"] = "another-chat"
+        self.baton("start")
+        self.assertEqual((self.data()["holder"]["session"], self.data()["holder"]["transcript"]), ("abc", str(chat)))
+        self.assertIn("LOST", self.refused("pulse", "--title", "relay 12/10 06:30 F1"))
+        self.env["RELAY_BATON_SESSION"] = "abc"
+        self.assertIn("PULSE: shift 1", self.verdict("pulse", "--title", "relay 12/10 06:30 F1"))
+
+    def test_an_old_lock_does_not_make_a_shift(self):
+        self.run_ok("state", "lock", "--owner", "relay 12/10 01:00 F1")
+        old = time.time() - 3 * 3600
+        os.utime(str(self.plan / ".active"), (old, old))
+        self.assertNotIn("Shift 1 is the build chat", self.baton("start"))
+        self.assertIsNone(self.data()["holder"])
+
+    def test_the_lock_is_refused_while_the_baton_is_on(self):
+        self.baton("start")
+        out = self.run_fail("state", "lock", "--owner", "relay 12/10 06:30 state")
+        self.assertIn('baton.py take --title "relay 12/10 06:30 state"', out)
+        self.assertFalse((self.plan / ".active").exists())
+        self.baton("stop", "--reason", "holiday")
+        self.run_ok("state", "lock", "--owner", "relay 12/10 06:30 state")
+
+    def test_resume_and_status_say_who_holds_the_baton(self):
+        self.assertNotIn("baton:", self.run_ok("state", "resume"))
+        self.baton("start")
+        for command in ("resume", "status"):
+            self.assertIn("baton: on, no shift in progress", self.run_ok("state", command))
+        self.env["RELAY_BATON_SESSION"] = "first"
+        self.baton("tick")
+        self.assertIn("baton: on, this chat holds it (shift 1, not signed yet)", self.run_ok("state", "resume"))
+        self.baton("sign", "--title", "relay 12/10 02:00 state")
+        self.assertIn("baton: on, this chat holds it (shift 1): `baton.py pulse", self.run_ok("state", "status"))
+        self.env["RELAY_BATON_SESSION"] = "second"
+        for command in ("resume", "status"):
+            self.assertIn('baton: on, shift 1 holds it ("relay 12/10 02:00 state", started by the watchdog)',
+                          self.run_ok("state", command))
+
+    def test_busy_names_the_shift_as_the_app_shows_it_and_gives_its_link(self):
+        records = self.app / "account" / "org"
+        records.mkdir(parents=True)
+        (records / "local_one.json").write_text(json.dumps({
+            "sessionId": "local_one", "cliSessionId": "first", "title": "relay 12/10 02:00 F3",
+            "previousTitles": ["relay 12/10 02:00 state"], "cwd": str(self.root)}))
+        self.baton("start")
+        self.env["RELAY_BATON_SESSION"] = "first"
+        self.baton("tick")
+        self.baton("sign", "--title", "relay 12/10 02:00 state")
+        self.env["RELAY_BATON_SESSION"] = "second"
+        out = self.refused("take", "--title", "relay 12/10 02:00 state")      # started in the same minute
+        self.assertIn('BUSY: shift 1 ("relay 12/10 02:00 F3", scheduled', out)
+        self.assertIn("open it: claude://claude.ai/epitaxy/local_one", out)
+        self.assertIn("Give the user its title and that link, then stop", out)
+        self.assertEqual(self.data()["holder"]["session"], "first")
+
+    def test_only_this_projects_heavy_commands_keep_a_silent_shift_alive(self):
+        del self.env["RELAY_BATON_BUSY"]            # measured for real, with a name no other project uses
+        heavy = "relay-test-heavy-%d" % os.getpid()
+        self.baton("start", "--processes", heavy)
+        self.baton("tick")
+        self.baton("sign", "--title", "relay 12/10 02:00 state")
+        sleeper = [sys.executable, "-c", "import time; time.sleep(120)", heavy]
+        elsewhere = tempfile.mkdtemp(prefix="relay-other-project-")
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        for folder in (elsewhere, str(self.root)):
+            process = subprocess.Popen(sleeper, cwd=folder)
+            self.addCleanup(process.wait)
+            self.addCleanup(process.kill)
+            if folder == elsewhere:                 # another project's command: the silent shift is replaced
+                self.at(65)
+                self.assertIn("TAKE: shift 2", self.verdict("tick"))
+                self.baton("sign", "--title", "relay 12/10 03:05 state")
+        self.at(130)                                # this project's own command keeps a silent shift for a while
+        self.assertIn("is alive: the chat wrote 65 min ago, heavy commands still run", self.verdict("tick"))
+
+    def test_a_chat_that_lost_the_baton_cannot_close_the_plan(self):
+        self.baton("start")
+        self.env["RELAY_BATON_SESSION"] = "first"
+        self.baton("tick")
+        self.baton("sign", "--title", "relay 12/10 02:00 state")
+        self.env["RELAY_BATON_SESSION"] = "second"
+        self.at(40)
+        self.assertIn("TAKE: shift 2", self.verdict("tick"))
+        self.baton("sign", "--title", "relay 12/10 02:40 state")
+        self.env["RELAY_BATON_SESSION"] = "first"
+        out = self.refused("pulse", "--title", "relay 12/10 02:00 F1")
+        self.assertIn('LOST: the baton is with shift 2 ("relay 12/10 02:40 state"', out)
+        self.assertIn("no `state.py close`", out)
+        out = self.run_fail("state", "close", "--session", "relay 12/10 02:00 F1", "--next", "finish F1")
+        self.assertIn("LOST: the baton is with shift 2", out)
+        self.assertIsNone(self.state()["resume"])                    # the note of the shift that works is not overwritten
+        self.assertEqual((self.plan / ".active").read_text().strip(), "relay 12/10 02:40 state")
+        self.env["RELAY_BATON_SESSION"] = "second"
+        out = self.run_ok("state", "close", "--session", "relay 12/10 02:40 F2", "--next", "the filter")
+        self.assertIn("run `baton.py pass", out)
+
+    def test_a_chat_that_took_a_stopped_baton_still_passes_it(self):
+        self.baton("start")
+        self.baton("stop", "--reason", "holiday")
+        line = self.verdict("tick")
+        self.assertIn("WAIT: the baton is stopped (user", line)
+        self.assertIn("`baton.py start` turns it on", line)
+        self.assertNotIn("/relay typed by the user", line)
+        out = self.run_ok("state", "close", "--session", "relay 12/10 08:00 state", "--next", "n")
+        self.assertIn("Open a new chat and type /relay.", out)       # a chat that holds no baton closes as before
+        self.env["RELAY_BATON_SESSION"] = "first"
+        out = self.baton("take", "--title", "relay 12/10 09:00 state")
+        self.assertIn("PASSED-STOPPED", out)
+        self.assertNotIn("normal build chat", out)
+        out = self.run_ok("state", "close", "--session", "relay 12/10 09:00 F1", "--next", "n", "--context", "9000")
+        self.assertIn("The baton is stopped, and this chat still holds it", out)
+        self.assertIn("baton.py pass", out)
+        self.assertIn("PASSED-STOPPED", self.verdict("pass", "--reason", "done"))
+        self.env["RELAY_BATON_SESSION"] = "second"                   # the next /relay is not told BUSY
+        self.assertIn("TAKE: shift 2", self.verdict("take", "--title", "relay 12/10 09:05 state"))
 
 
 class UsageDaysTests(Case):

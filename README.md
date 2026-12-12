@@ -61,7 +61,7 @@ For a single project, copy the whole folder (`SKILL.md`, `scripts/`, `references
 
 Requirements: Claude Code, Git, Python 3.9 or newer (standard library only), macOS or Linux (on Windows, use WSL).
 
-## Three commands
+## What you type
 
 | You type | Where | What happens |
 |---|---|---|
@@ -72,6 +72,7 @@ Requirements: Claude Code, Git, Python 3.9 or newer (standard library only), mac
 | "close the session" | build chat | verify, save, write the resume note, tell you how to continue |
 | "keep going without me" | build chat | turns the baton on: the chats hand over by themselves until the queue is empty or you say stop |
 | "where is the build chat?" | any chat | who works now, since when, and the link that opens that chat |
+| "stop the baton" | any chat | no new chat starts by itself; the one that works finishes its slice |
 
 Questions and reports live in their own chats so the build chat stays small.
 
@@ -124,6 +125,8 @@ Inside your project, in `plan/<project>/`:
 | `handoffs/<id>/` | brief, handoff, patch and evidence of a slice built by a helper |
 | `archive.json` | finished work, not read at startup |
 | `.active` | session lock, so two build chats never work on the same plan (ignored by git) |
+| `baton.json` | the baton: on or off, which shift holds it, the last shifts (ignored by git) |
+| `usage-days.json` | the tokens of each finished day, kept because transcripts get deleted |
 
 Keep `plan/` in git. Once you agree to local commits, relay commits it together with each slice, so the queue and the handoffs have the same history as the code. See [`examples/portfolio/`](examples/portfolio/) for a filled-in plan.
 
@@ -171,17 +174,26 @@ Start a parallel plan with `state.py init <name> --pace parallel`, or ask Claude
 Without the baton, every build chat ends with "open a new chat and type /relay", and then waits for you. On the project relay came from, that waiting was 9 hours out of 24 in one day. With the baton, the chats hand over by themselves:
 
 1. A **shift** is one build chat. It takes the baton, starts helpers, verifies, saves, and passes the baton when its context is full.
-2. A **watchdog** looks every 30 minutes. It is a scheduled task in the Claude desktop app that runs one command. If the shift is alive, it leaves. If the shift closed or died, the same run becomes the next shift.
+2. A **watchdog** looks every 30 minutes. It is a scheduled task in the Claude desktop app: each time, it opens a new chat that runs one command (a **tick**). If the shift is alive, that chat ends there, with one line. If the shift closed or died, that chat becomes the next shift.
 3. Whether a shift is alive is read from files: when the chat last wrote, when its helpers last wrote, whether a build or a test run is still going. A shift that is silent for 25 minutes is replaced.
 4. You come once a day: `/relay questions` for the decisions that piled up, and a try of what was built.
 
-Turn it on by saying "keep going without me" in the build chat. Claude runs `baton.py start` and gives you the text of the scheduled task to create. Stop it any time:
+**Turning it on**, before you leave:
+
+1. Say "keep going without me" in the build chat (the chat where you typed `/relay`).
+2. Claude turns the baton on and writes, in its answer, the scheduled task to create: four settings and a short text.
+3. Create that task once in the Claude desktop app (Scheduled, New task) and paste the text. Or answer "create it" and Claude does it.
+4. Leave the computer on, awake and plugged in, with the Claude desktop app open. The watchdog runs on your computer: when it sleeps, nothing ticks.
+
+**Stopping it:** say "stop" in the chat that works, or "stop the baton" in any chat. The chat that works finishes its slice, and no new one starts. By hand:
 
 ```bash
 python3 ~/.claude/skills/relay/scripts/baton.py stop --reason "holiday"
 ```
 
 It also stops by itself, and tells you once: two long shifts in a row that finished nothing, three shifts in a row that died at startup, more than 16 shifts in a day, an empty queue, a computer on battery.
+
+**When you come back:** `STATE.md` in the plan folder shows what was finished, with the evidence, and `LOG.md` has one entry for each shift. `/relay questions` brings the decisions that wait for you. The baton spends your usage while you are away; `usage.py --days 7` shows the tokens of each day.
 
 **Finding the chat that works for you.** A shift started by the watchdog is not in the usual list of sessions:
 
@@ -190,7 +202,7 @@ It also stops by itself, and tells you once: two long shifts in a row that finis
 | `baton.py status`, or ask any chat "where is the build chat?" | who holds the baton, since when, the last shifts, and a link that opens each one in the desktop app |
 | The desktop app, Scheduled, the task's page | every run by its hour: the shifts, mixed with the one-line ticks |
 | The desktop app's sidebar | the shifts by title, once you show the Scheduled section (Group and sort, Show) |
-| The phone | only a shift with Remote Control turned on. The app does that by itself for chats you start, and leaves out the runs of a scheduled task. Turn it on in the session (Environment, Remote Control) |
+| The phone | only a shift with Remote Control turned on. The app does that by itself for chats you start, and leaves out the chats a scheduled task starts. For those, turn it on in the shift itself, on the computer (Environment, Remote Control), or ask a chat you started to do it. Every new shift needs it again |
 
 The rules for the shifts and the text of the scheduled task are in [`references/baton.md`](references/baton.md).
 
@@ -272,9 +284,13 @@ What has been used, and for how long:
 - Tags at acceptance and "keep the previous build" are decided there and not yet proven in use.
 - The baton has been in use there since 10 December 2026. In its first night, four shifts of 105 to 132 minutes followed each other with no human step and saved 7 commits. One night is only a start. The guards are there for the nights that go wrong.
 
-The scripts in this repository are a generalized rewrite of the ones used on that project. They are covered by 80 tests, run on Python 3.9 and 3.14. The tests were checked with `mutate.py`: the code was broken on purpose in 89 places, then in 39 more for the baton and the tokens per day, and every break was caught. `usage.py --days` gave the same daily numbers as the original project's own count. `usage.py` was compared with the original on 46 real helpers and gave the same numbers.
+The scripts in this repository are a generalized rewrite of the ones used on that project. They are covered by 92 tests, run on Python 3.9 and 3.14. The tests were checked with `mutate.py`: the code was broken on purpose in 89 places, then in 39 more for the baton and the tokens per day, and every break was caught. The fixes that came out of the baton's trial were broken in 26 places: 25 were caught at once, and the last one showed a test that was too loose, which was tightened. `usage.py --days` gave the same daily numbers as the original project's own count. `usage.py` was compared with the original on 46 real helpers and gave the same numbers.
 
-The skill was then run end to end by fresh Claude agents (Sonnet) that knew nothing about it, on a small test project: a new idea, a plan, slices built across several chats, a report round and a question round. That trial found a session lock that was never released, two false alarms and a number of unclear sentences. They are fixed in relay 3.1 (see the [changelog](CHANGELOG.md)). The text of relay 4 (the baton) has not been through such a trial yet. The skill has not yet been used on a real project by someone other than its author. Issues are welcome.
+The skill was then run end to end by fresh Claude agents (Sonnet) that knew nothing about it, on a small test project: a new idea, a plan, slices built across several chats, a report round and a question round. That trial found a session lock that was never released, two false alarms and a number of unclear sentences. They are fixed in relay 3.1 (see the [changelog](CHANGELOG.md)).
+
+The baton went through the same kind of trial. Fresh agents turned it on, played the watchdog, took over as a shift, answered "where is the build chat?", ran into a living shift, lost the baton, and stopped it; a reader who does not write code went through this page. The handover worked end to end. The trial found that the text of the scheduled task did not reach the user, that the session lock could be taken next to a living shift, that a chat which had lost the baton could still close the plan, and a number of unclear sentences. They are fixed in relay 4.1, and the repaired text was run once more by fresh agents. That trial used agents that read the skill from disk and a stand-in for the desktop app: a real scheduled task, and loading the skill by typing `/relay`, were not part of it.
+
+The skill has not yet been used on a real project by someone other than its author. Issues are welcome.
 
 ```bash
 python3 -m unittest discover -s tests

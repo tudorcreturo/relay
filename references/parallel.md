@@ -25,7 +25,7 @@ Run `state.py power` at the start and before each code worker. On battery, start
 
 ## The cycle
 
-1. **State.** `state.py status`. From handoffs newer than the state, read only the header and "Left to do". Read a slice's brief only when you start it. `state.py lock` again.
+1. **State.** `state.py status`. From handoffs newer than the state, read only the header and "Left to do". Read a slice's brief only when you start it. `state.py lock` again (with the baton on, `baton.py pulse --title "<title>"` in its place).
 2. **Startup check** (mains power only): the check command. If it fails, the repair is the first slice.
 3. **Next slices.** `slices.py next` lists what can start without sharing files, top down, and stops at the line.
    - A slice fits in 40-50 minutes, under 250,000 tokens of context and in 120 turns of its helper. If it does not, split it first.

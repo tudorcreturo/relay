@@ -11,9 +11,13 @@ Words: a shift is one build chat that holds the baton. The watchdog is the sched
 run of the watchdog.
 
 Whether a shift is alive is read from files: when its transcript was last written, when its helpers last
-wrote, and whether heavy commands still run (slot.py, verify_patch.py, mutate.py, or your own pattern).
+wrote, and whether heavy commands still run (slot.py, verify_patch.py, mutate.py, or your own pattern) in the
+project folder or in a helper clone.
 
-  baton.py start [--processes REGEX]   the user turns the baton on (creates plan/<slug>/baton.json)
+  baton.py start [--processes REGEX]   the user turns the baton on (creates plan/<slug>/baton.json); it prints the
+                                       scheduled task to create, and makes the build chat that holds the session
+                                       lock the first shift
+  baton.py task                        the settings and the instructions of the scheduled task, with this plan's paths
   baton.py stop --reason "..."         the user's switch: no new shift starts; the current one finishes its work
   baton.py tick                        the watchdog, at every run: WAIT..., WAIT-PUSH... or TAKE...
   baton.py take --title T [--force]    a build chat the user started: OFF..., BUSY... or TAKE...
@@ -25,7 +29,8 @@ wrote, and whether heavy commands still run (slot.py, verify_patch.py, mutate.py
   baton.py status [--last N] [--json]  for the human: who holds the baton, the last shifts, the link that opens
                                        each one in the Claude desktop app, and whether it shows on the phone
 
-The first printed line is the verdict; the rest explains it. The exit code is 0 for every verdict.
+The first printed line is the verdict; the rest explains it. The exit code is 0, except for the refusals
+BUSY, LOST and NO-SHIFT: they end with 1, so a chain of commands joined by `&&` stops there.
 Every command accepts --plan plan/<slug>.
 
 The shift that runs the script is recognised by CLAUDE_CODE_SESSION_ID, which Claude Code sets for the
@@ -42,6 +47,7 @@ import datetime
 import fcntl
 import json
 import os
+import shlex
 import subprocess
 import time
 from pathlib import Path
@@ -60,6 +66,7 @@ LONG_SHIFT = 30
 SHORT_SHIFTS_MAX = 3      # shifts in a row closed in under SHORT_SHIFT minutes: they die at startup
 SHORT_SHIFT = 10
 HISTORY_MAX = 60
+REFUSED = 1               # the exit code of BUSY, LOST and NO-SHIFT: the baton is not with the chat that asked
 PROCESSES = r"(slot|verify_patch|mutate)\.py"
 # The form of the `link` field that the desktop app gives for a session.
 APP_LINK = "claude://claude.ai/epitaxy/%s"
@@ -131,11 +138,7 @@ def age(path):
         return None
 
 
-def my_session():
-    """The Claude Code session this script runs in (set by Claude Code for the commands it runs)."""
-    if "RELAY_BATON_SESSION" in os.environ:        # tests only
-        return os.environ["RELAY_BATON_SESSION"] or None
-    return os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+my_session = lib.my_session       # the Claude Code session this script runs in
 
 
 def transcript_of(session):
@@ -162,11 +165,15 @@ def other_session(holder):
     return bool(mine and holder.get("session") and holder["session"] != mine)
 
 
+def clones_dir(plan):
+    """The folder that holds the helper clones of this project."""
+    root = lib.project_root(plan)
+    return Path(lib.load(plan)["config"].get("clones_dir") or root.parent / (root.name + "-agents")).expanduser()
+
+
 def newest_helper(plan, holder):
     """Minutes since a helper last wrote: the shift's subagents and the sessions in the helper clones."""
-    root = lib.project_root(plan)
-    clones = Path(lib.load(plan)["config"].get("clones_dir") or root.parent / (root.name + "-agents")).expanduser()
-    prefix = usage.encode(clones.resolve())
+    prefix = usage.encode(clones_dir(plan).resolve())
     found = []
     for folder in projects_dir().glob("*"):
         if folder.name == prefix or folder.name.startswith(prefix + "-"):
@@ -178,16 +185,38 @@ def newest_helper(plan, holder):
     return min(found) if found else None
 
 
-def busy(pattern):
-    """True while a heavy command of the plan still runs."""
+def folder_of(pid):
+    """The folder a process runs in, or None when it cannot be read."""
+    try:
+        return os.readlink("/proc/%d/cwd" % pid)                # Linux
+    except OSError:
+        pass
+    try:
+        out = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True,
+                             timeout=10).stdout                 # macOS
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return next((row[1:] for row in out.splitlines() if row.startswith("n")), None)
+
+
+def busy(plan, pattern):
+    """True while a heavy command of this project still runs: one started in the project or in a helper clone.
+    Other projects on the same computer run scripts with the same names; they say nothing about this shift.
+    A process whose folder cannot be read counts, so a doubt keeps the shift alive."""
     forced = os.environ.get("RELAY_BATON_BUSY")
     if forced is not None:
         return forced == "1"
     try:
         out = subprocess.run(["pgrep", "-f", pattern or PROCESSES], capture_output=True, text=True, timeout=10).stdout
-        return any(pid.strip() and int(pid) != os.getpid() for pid in out.split())
+        pids = [int(pid) for pid in out.split() if pid.strip() and int(pid) != os.getpid()]
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
+    own = [os.path.realpath(str(folder)) for folder in (lib.project_root(plan), clones_dir(plan))]
+    for pid in pids:
+        where = folder_of(pid)
+        if where is None or any(usage.under(os.path.realpath(where), folder) for folder in own):
+            return True
+    return False
 
 
 def signs(plan, data, holder):
@@ -196,7 +225,7 @@ def signs(plan, data, holder):
     start = minutes_since(holder.get("since")) or 0
     last = min(value for value in (chat, minutes_since(holder.get("pulse")), start) if value is not None)
     helper = newest_helper(plan, holder)
-    working = busy(data.get("processes"))
+    working = busy(plan, data.get("processes"))
     parts = ["the chat wrote %.0f min ago" % last]
     if helper is not None and helper < 600:
         parts.append("a helper %.0f min ago" % helper)
@@ -312,6 +341,41 @@ def shift_row(row):
 
 
 OFF = "OFF: this plan has no baton. Work as a normal build chat; `baton.py start` turns it on when the user asks."
+# What a chat does when the baton turned out to be with another shift. The other shift works in the same plan,
+# and in solo pace in the same folder: anything this chat still writes there collides with it.
+LOST = ("Stop here. Start nothing, finish nothing, commit nothing, install nothing, and change nothing in the plan: "
+        "no `slices.py`, no `state.py close`, no `baton.py pass`. Add one entry to LOG.md with `state.py log` (what "
+        "this chat has in flight: the slice, the files it changed, the clone, the patch), tell the user in one line, "
+        "and end the chat. The other shift decides what to do with what is left.")
+
+# The instructions of the scheduled task. references/baton.md shows the same text; a test keeps the two equal.
+TASK = """You are the watchdog of the relay baton for this project.
+
+At every start, run exactly one command and read its first printed line:
+
+%s
+
+- It starts with "WAIT:": answer with that line and stop. Read nothing, start nothing, run no other command.
+- It starts with "WAIT-PUSH:": send one push notification with the text after "WAIT-PUSH: " (if you have a tool for that), answer with the same line and stop.
+- It starts with "TAKE:": you are the next shift of the build chat. Invoke the skill `relay` with the words "scheduled shift" and follow it: set your title, then run `baton.py sign`, not `baton.py take`.
+- Anything else (an error, a missing script): answer with what the command printed and stop."""
+RULE = "-" * 20
+
+
+def task(plan):
+    """The scheduled task, ready to give to the user: its settings and its instructions, with the paths filled in."""
+    command = "python3 %s tick --plan %s" % (shlex.quote(str(Path(__file__).resolve())), shlex.quote(str(plan)))
+    return "\n".join([
+        "The scheduled task (the watchdog). The user creates it once, in the Claude desktop app: Scheduled, New task.",
+        "Put the four settings and the instructions in your message to them, word for word. A pointer to a file is "
+        "not enough.",
+        "  Folder: %s" % lib.project_root(plan),
+        "  Schedule: every 30 minutes",
+        "  Permission mode: the same as in the chats where the user builds (a shift that has to ask for permission "
+        "stands still until someone answers)",
+        "  Instructions: the text between the two lines",
+        RULE, TASK % command, RULE,
+        "Create the task for them only if they say so in words."])
 
 
 # ---------- the desktop app's view of a shift ----------
@@ -389,7 +453,33 @@ def app_line(row):
                                   else "not on the phone: Remote Control is off for it")
 
 
+def lost(holder):
+    """The verdict for a chat that asks about a baton another shift holds."""
+    shown = in_app(app_records({0: (holder.get("session"), holder.get("title"))}).get(0))
+    print('LOST: the baton is with shift %s ("%s", since %s), not with this chat. If this chat held it, it was '
+          "counted as dead while it was silent." % (
+              holder.get("shift"), shown["app_title"] or holder.get("title") or "no title yet",
+              hour(holder.get("since"))))
+    if app_line(shown):
+        print(app_line(shown))
+    print(LOST)
+    raise SystemExit(REFUSED)
+
+
 # ---------- the commands ----------
+
+def adopt(plan, data):
+    """The build chat that holds the session lock when the baton is turned on becomes the first shift.
+    Without this it would go on working with no baton, and the next tick would start a second chat on the plan."""
+    info = plan_state.lock_info(plan)
+    if data.get("holder") or not info or info[1] >= lib.LOCK_TTL:
+        return None
+    transcript = transcript_by_title(info[0])
+    holder = new_shift(data, "user", info[0])
+    # The lock may belong to another chat than the one that runs `start`: its transcript tells which chat it is.
+    holder.update(session=Path(transcript).stem if transcript else None, transcript=transcript)
+    return holder
+
 
 def cmd_start(args, plan):
     with locked(plan):
@@ -397,14 +487,26 @@ def cmd_start(args, plan):
         restart(data)
         if args.processes:
             data["processes"] = args.processes
+        adopted = adopt(plan, data)
         write(plan, data)
         ignore = plan / ".gitignore"
         listed = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
         if IGNORED not in listed.split():
             lib.write_text(ignore, listed + ("" if listed.endswith("\n") or not listed else "\n") + IGNORED + "\n")
     print("ON: the next shift starts at the next tick of the watchdog (the scheduled task).")
-    if data.get("last_tick") is None:
-        print("No tick seen yet: create the scheduled task from references/baton.md, or nothing will start.")
+    if adopted:
+        print('Shift %s is the build chat that holds the session lock ("%s"). If that is this chat, go on building '
+              "under references/baton.md: wait for nothing from the user, and end with `baton.py pass`."
+              % (adopted["shift"], adopted["title"]))
+    tick = minutes_since(data.get("last_tick"))
+    if tick is None or tick > WATCHDOG_MAX:
+        print("%s: without the scheduled task nothing will start."
+              % ("No tick seen yet" if tick is None else "The last tick was %.0f min ago" % tick))
+        print(task(plan))
+
+
+def cmd_task(args, plan):
+    print(task(plan))
 
 
 def cmd_stop(args, plan):
@@ -428,9 +530,13 @@ def cmd_tick(args, plan):
         data["last_tick"] = stamp()
         try:
             if not data["on"]:
-                print("WAIT: the baton is stopped (%s, %s: %s). `baton.py start` or a /relay typed by the user "
-                      "turns it on." % (data.get("stopped_by") or "?", hour(data.get("stopped_at")),
-                                        data.get("stopped_why") or "no reason"))
+                # Only a stop made by a guard is lifted by a /relay of the user (cmd_take).
+                again = ("`baton.py start` or a /relay typed by the user turns it on"
+                         if data.get("stopped_by") == "guard"
+                         else "`baton.py start` turns it on, when the user asks for unattended work again")
+                print("WAIT: the baton is stopped (%s, %s: %s). %s." % (
+                    data.get("stopped_by") or "?", hour(data.get("stopped_at")),
+                    data.get("stopped_why") or "no reason", again))
                 return
             holder, before = data.get("holder"), "no shift before"
             if holder:
@@ -481,14 +587,18 @@ def cmd_take(args, plan):
         if holder:
             alive, why = signs(plan, data, holder)
             if alive and not args.force:
+                shown = in_app(app_records({0: (holder.get("session"), holder.get("title"))}).get(0))
                 print('BUSY: shift %s ("%s", %s, since %s) is alive: %s.' % (
-                    holder.get("shift"), holder.get("title") or "no title yet", holder.get("origin"),
-                    hour(holder.get("since")), why))
-                print("Give the user its title and stop; take it only if the user's words ask for it (--force).")
+                    holder.get("shift"), shown["app_title"] or holder.get("title") or "no title yet",
+                    holder.get("origin"), hour(holder.get("since")), why))
+                if app_line(shown):
+                    print(app_line(shown))
+                print("Give the user its title%s, then stop; take it only if the user's words ask for it (--force)."
+                      % (" and that link" if shown["link"] else ""))
                 if not holder.get("signed"):
                     print("That shift was just started by the watchdog and has not signed yet. If you are that "
                           'scheduled shift, run `baton.py sign --title "<the title>"`, not `take`.')
-                return
+                raise SystemExit(REFUSED)
             close(plan, data, "taken by the user" if alive else "dead", why)
         was_guard = not data["on"] and data.get("stopped_by") == "guard"
         if was_guard:
@@ -499,8 +609,8 @@ def cmd_take(args, plan):
         print('TAKE: shift %s ("%s"), started by the user.%s' % (
             taken["shift"], args.title, " The baton was stopped by a guard; it is on again." if was_guard else ""))
         if not data["on"]:
-            print("The baton is stopped (%s): nothing starts after this shift. Close as a normal build chat."
-                  % (data.get("stopped_why") or "by the user"))
+            print("The baton is stopped (%s): nothing starts after this shift. Close it like any shift, with "
+                  "`baton.py pass`: the verdict will be PASSED-STOPPED." % (data.get("stopped_why") or "by the user"))
         if not taken["transcript"]:
             print('The transcript was not found by its title yet: run `baton.py sign --title "%s"` in a minute.'
                   % args.title)
@@ -512,13 +622,13 @@ def cmd_sign(args, plan):
         holder = data.get("holder") if data else None
         if not holder:
             print('NO-SHIFT: no shift holds the baton; take it with `baton.py take --title "%s"`.' % args.title)
-            return
+            raise SystemExit(REFUSED)
         foreign_title = (not holder.get("session") and holder.get("signed") and holder.get("title")
                          and not lib.same_session(holder["title"], args.title))
         if not args.force and (other_session(holder) or foreign_title):
             print('BUSY: the baton is with shift %s ("%s"), not with you.' % (holder.get("shift"),
                                                                            holder.get("title") or "no title yet"))
-            return
+            raise SystemExit(REFUSED)
         holder.update(title=args.title, signed=True, pulse=stamp())
         holder["session"] = holder.get("session") or my_session()
         holder["transcript"] = (transcript_of(holder.get("session")) or transcript_by_title(args.title)
@@ -535,17 +645,13 @@ def cmd_pulse(args, plan):
         holder = data.get("holder") if data else None
         if not holder:
             print("NO-SHIFT: no shift holds the baton.")
-            return
+            raise SystemExit(REFUSED)
         foreign_title = (not (my_session() and holder.get("session")) and args.title and holder.get("title")
                          and not lib.same_session(holder["title"], args.title))
         if other_session(holder) or foreign_title:
-            print('LOST: the baton is with shift %s ("%s", since %s), not with you: you were counted as dead '
-                  "while you were silent." % (holder.get("shift"), holder.get("title"), hour(holder.get("since"))))
-            print("Stop: start nothing, commit nothing, install nothing. Write in LOG.md what you have in flight "
-                  "(the slice, the clone, the patch) and close without `baton.py pass`.")
-            return
+            lost(holder)
         holder["pulse"] = stamp()
-        if args.title and not holder.get("title"):
+        if args.title:                      # the last part of a title changes with the slice: keep the newest
             holder.update(title=args.title, signed=True)
         if not holder.get("transcript"):
             holder["transcript"] = transcript_of(holder.get("session")) or (
@@ -561,11 +667,9 @@ def cmd_pass(args, plan):
         holder = data.get("holder") if data else None
         if not holder:
             print("NO-SHIFT: no shift holds the baton, so there is nothing to pass.")
-            return
+            raise SystemExit(REFUSED)
         if other_session(holder):
-            print('LOST: the baton is with shift %s ("%s"), not with you; nothing to pass. Write in LOG.md what '
-                  "you have in flight and close." % (holder.get("shift"), holder.get("title") or "no title yet"))
-            return
+            lost(holder)
         was_on = data["on"]
         row = close(plan, data, "passed", args.reason)
         if args.stop:
@@ -578,12 +682,15 @@ def cmd_pass(args, plan):
         if args.stop or not was_on:
             print("PASSED-STOPPED: %s. The baton is stopped (%s): tell the user why, with a push notification "
                   "if you can send one. They continue with /relay." % (tail, data.get("stopped_why")))
+            print('Last line of your message: why the baton stopped, then "Open a new chat and type /relay."')
         elif tick is None or tick > WATCHDOG_MAX:
             print("PASSED-NO-WATCHDOG: %s. The scheduled task ticked %s: nobody takes the baton. Tell the user "
                   '"Open a new chat and type /relay", with a push notification if you can send one.'
                   % (tail, "never" if tick is None else "%.0f min ago" % tick))
+            print('Last line of your message: "Open a new chat and type /relay."')
         else:
             print("PASSED: %s. The next shift starts by itself at the next tick of the watchdog." % tail)
+            print('Last line of your message: "The baton is passed: the next shift starts by itself."')
 
 
 def cmd_status(args, plan):
@@ -619,8 +726,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     commands = {}
-    for name, handler in (("start", cmd_start), ("stop", cmd_stop), ("tick", cmd_tick), ("take", cmd_take),
-                          ("sign", cmd_sign), ("pulse", cmd_pulse), ("pass", cmd_pass), ("status", cmd_status)):
+    for name, handler in (("start", cmd_start), ("task", cmd_task), ("stop", cmd_stop), ("tick", cmd_tick),
+                          ("take", cmd_take), ("sign", cmd_sign), ("pulse", cmd_pulse), ("pass", cmd_pass),
+                          ("status", cmd_status)):
         commands[name] = sub.add_parser(name)
         commands[name].add_argument("--plan")
         commands[name].set_defaults(handler=handler)

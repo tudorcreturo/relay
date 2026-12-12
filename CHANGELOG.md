@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-10 (relay 4.1, fixes from the cold-read trial of the baton)
+The baton was run by fresh Claude agents that knew nothing about it, on a test project: "keep going without me" in a build chat, the watchdog's chat that waits and the one that becomes a shift, "where is the build chat?", a `/relay` typed while a shift was alive, a shift that had lost the baton, "stop it until Monday", the tokens per day. A reader who does not write code went through the README. The handover itself worked end to end. What the trial found:
+- **The text of the scheduled task did not reach the user.** The chat pointed to a file and left two paths to fill in. `baton.py start` now prints the task's four settings and its instructions with the paths filled in, and `baton.py task` prints them again.
+- **A chat that turned the baton on had no rule for itself.** If it went on building without taking the baton, the next tick started a second chat on the same plan. `baton.py start` now makes the chat that holds the session lock the first shift.
+- **The lock step came before the chat could know the baton was on.** `state.py resume` now says `baton: on`, who holds it and what to run next. `state.py lock` refuses while the baton is on. Two chats started in the same minute carry the same title, which fooled the lock; the baton tells chats apart by their session.
+- **A refusal did not stop a chain of commands.** `BUSY`, `LOST` and `NO-SHIFT` now end with exit code 1. `BUSY` and `LOST` name the other shift by the title the app shows, with its link.
+- **A chat that lost the baton could still close the plan** and overwrite the resume note of the shift that worked. `state.py close` refuses it. The rule for `LOST` now lists what not to touch. `baton.py pulse` comes first when a timer rings, before anything is restarted, and at every cycle, in front of the commit.
+- **A stopped baton.** A chat that took it was told to close as a normal chat, stayed in the record as a living shift, and the next `/relay` was told `BUSY` for up to 25 minutes. It now passes the baton like any shift. The tick no longer says that a `/relay` lifts a stop made by the user. "Stop" has a row in the mode table and a rule: `baton.py stop`, then tell the user what still runs.
+- **A false STALE** after a chat's own slice commit, or after a shift that died. Only a commit that leaves the plan folder alone counts as work done outside relay.
+- **Heavy commands of another project kept a silent shift alive.** Two projects on one computer run scripts with the same names. Only a command started in the project folder or in a helper clone counts now.
+- Smaller things: `baton.py pass` prints the last line of the closing message; `baton.py pulse` keeps the shift's title up to date; `slices.py start` says what the session title ends with (both shifts of the trial kept "... state" to the end); `--plan` goes after the subcommand; a variable that holds an option with its value fails in zsh like one that holds a whole command.
+- README: turning the baton on and stopping it as steps with no terminal, what the computer needs (on, awake, plugged in, the app open), what you find when you come back.
+- The repaired text was run again by fresh agents: the task reached the user word for word, the `/relay` next to a living shift stopped at `BUSY` without touching the lock, and the scheduled shift put `baton.py pulse` in front of its commit.
+- 92 tests on Python 3.9 and 3.14.
+- Still open: how a shift in solo pace, with nobody watching, knows that it reached the usage stop.
+- Upgrade: nothing to run. A scheduled task created for relay 4 keeps working.
+
 ## 2026-12-10 (relay 4: the baton)
 On the original project, one day had 9 hours out of 24 with nothing running: every build chat ended with "open a new chat and type /relay" and waited for the user. One chat died in silence and nobody noticed for 3 hours and 26 minutes.
 - **The baton.** `baton.py`: build chats (shifts) hand over to each other through a file, and a scheduled task (the watchdog, every 30 minutes) starts the next one. A shift's life is read from its transcript, its helpers' transcripts and the heavy commands still running. A shift that is silent for 25 minutes is replaced. Off until the user asks for it (`baton.py start`). Rules and the text of the scheduled task: `references/baton.md`.
